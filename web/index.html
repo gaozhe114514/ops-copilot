@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>值守 · OpsCopilot — 高危变更受控应急 Agent</title>
   <style>
+    /* 严格沿用「言据」v4.0 反重力 Catppuccin 浅色视觉规范 */
     :root {
       --bg: #eaecf0;
       --chrome: #e2e5ec;
@@ -12,782 +13,1002 @@
       --white: #ffffff;
       --ink: #4c4f69;
       --ink-strong: #2c2f45;
-      --muted: #6c6f85;
+      --muted: #7c7f93;
       --line: #d6dae3;
+      --line-soft: #e2e5ed;
       --brand: #8839ef;
+      --brand-dark: #7329d6;
       --brand-soft: #ece3fa;
-      --ok: #1e8e5a;
-      --ok-soft: #e6f6ee;
+      --wash: rgba(136, 57, 239, 0.08);
+      --ok: #1f8a5b;
+      --ok-soft: #e5f5ec;
       --warn: #c47a12;
-      --warn-soft: #fdf3e2;
+      --warn-soft: #fcf1df;
       --danger: #d20f39;
       --danger-soft: #fce8ed;
-      --info: #17627a;
-      --info-soft: #e4f3f8;
-      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
-      --mono: "JetBrains Mono", "Cascadia Code", Consolas, monospace;
+      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
+      --mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --shadow-sheet: 0 2px 12px rgba(76, 79, 105, 0.05);
+      --shadow-card: 0 2px 10px rgba(76, 79, 105, 0.045);
     }
+
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
+    html, body {
+      height: 100%;
       font-family: var(--sans);
-      background: var(--bg);
-      color: var(--ink);
-      min-height: 100vh;
-      -webkit-font-smoothing: antialiased;
-    }
-    .topbar {
-      position: sticky; top: 0; z-index: 20;
-      display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
-      padding: 12px 22px;
       background: var(--chrome);
-      border-bottom: 1px solid var(--line);
-    }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .brand-dot {
-      width: 28px; height: 28px; border-radius: 8px;
-      background: linear-gradient(135deg, #4c4f69, #8839ef);
-      display: grid; place-items: center; color: #fff; font-weight: 700; font-size: 13px;
-    }
-    .brand h1 { font-size: 15.5px; color: var(--ink-strong); font-weight: 700; }
-    .brand span { font-size: 12px; color: var(--muted); }
-    .top-controls { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
-    select, button, input, textarea {
-      font-family: var(--sans); font-size: 12.5px; border-radius: 9px;
-      transition: all 0.15s ease;
-    }
-    select, input, textarea {
-      padding: 7px 10px; border: 1px solid var(--line); background: var(--white); color: var(--ink-strong);
-    }
-    input:focus, textarea:focus, select:focus { outline: 2px solid var(--brand-soft); border-color: var(--brand); }
-    textarea { width: 100%; font-family: var(--mono); font-size: 11.5px; resize: vertical; }
-    button {
-      padding: 7px 13px; border: 1px solid var(--line); background: var(--white); color: var(--ink-strong);
-      cursor: pointer; font-weight: 600;
-    }
-    button:hover { border-color: var(--brand); color: var(--brand); }
-    button.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
-    button.primary:hover { background: #7329d6; color: #fff; }
-    button.danger { background: var(--danger-soft); color: var(--danger); border-color: #f3c1cd; }
-    button.danger:hover { background: var(--danger); color: #fff; }
-    button.warn { background: var(--warn-soft); color: var(--warn); border-color: #f1d4a4; }
-    button:disabled { opacity: 0.45; cursor: not-allowed; }
-    .pill {
-      font-size: 12px; padding: 5px 10px; border-radius: 99px;
-      background: var(--brand-soft); color: var(--brand); font-weight: 600;
-      white-space: nowrap;
-    }
-    .pill.ok { background: var(--ok-soft); color: var(--ok); }
-    .pill.warn { background: var(--warn-soft); color: var(--warn); }
-    .pill.muted { background: #e9ebf0; color: var(--muted); }
-
-    .grid {
-      max-width: 1440px; margin: 0 auto; padding: 16px 20px 28px;
-      display: grid; grid-template-columns: 350px 1fr 330px; gap: 16px;
-      align-items: start;
-    }
-    @media (max-width: 1120px) { .grid { grid-template-columns: 1fr; } }
-
-    .panel {
-      background: var(--card); border: 1px solid var(--line); border-radius: 14px;
-      padding: 14px 16px; display: flex; flex-direction: column; gap: 12px;
-      min-width: 0;
-    }
-    .panel-title {
-      font-size: 13.5px; font-weight: 700; color: var(--ink-strong);
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    }
-    .panel-sub { font-size: 12px; color: var(--muted); font-weight: 500; }
-
-    /* 剧本选择区 */
-    .scenario-box { display: flex; flex-direction: column; gap: 8px; }
-    .scenario-desc {
-      font-size: 12px; color: var(--muted); line-height: 1.55;
-      padding: 8px 10px; border-radius: 9px; background: var(--white); border: 1px solid var(--line);
+      color: var(--ink);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
     }
 
-    /* 微服务状态卡 */
-    .svc-list { display: flex; flex-direction: column; gap: 8px; }
-    .svc-card {
-      background: var(--white); border: 1px solid var(--line); border-radius: 11px;
-      padding: 10px 12px; display: flex; flex-direction: column; gap: 6px;
+    /* 双栏工作台（完全对齐言据：左侧无框冷灰边栏 + 右侧浮纸圆角主画布） */
+    .shell {
+      display: flex;
+      min-height: 100vh;
+      padding: 10px 10px 10px 0;
     }
-    .svc-card.critical { border-color: #ef9cb0; background: #fff8fa; }
-    .svc-card.degraded { border-color: #f0cf99; background: #fffcf5; }
-    .svc-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-    .svc-name { font-family: var(--mono); font-size: 12.5px; font-weight: 700; color: var(--ink-strong); }
-    .badge {
-      font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap;
+    .sidebar {
+      width: 248px;
+      flex: none;
+      padding: 14px 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
     }
-    .badge.healthy, .badge.executed { background: var(--ok-soft); color: var(--ok); }
-    .badge.degraded, .badge.pending, .badge.deciding { background: var(--warn-soft); color: var(--warn); }
-    .badge.critical, .badge.rejected, .badge.expired_version, .badge.expired_timeout, .badge.failed, .badge.graph_state_lost { background: var(--danger-soft); color: var(--danger); }
-    .svc-metrics {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
-      font-size: 11.5px; color: var(--muted);
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 4px 6px;
     }
-    .svc-metrics b { color: var(--ink-strong); font-family: var(--mono); font-size: 12px; }
-
-    /* 中央 Agent 工作区 */
-    .stage-empty {
-      padding: 40px 20px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.7;
-      border: 1px dashed var(--line); border-radius: 12px; background: var(--white);
+    .brand-mark {
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #4c4f69 0%, #6c54b8 55%, #8839ef 100%);
+      color: #fff;
+      font-weight: 700;
+      font-size: 13.5px;
+      display: grid;
+      place-items: center;
+      flex: none;
     }
-    .diag-card {
-      background: var(--white); border: 1px solid var(--line); border-radius: 12px;
-      padding: 14px 16px; display: flex; flex-direction: column; gap: 12px;
+    .brand-name {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink-strong);
+      letter-spacing: 0.02em;
     }
-    .diag-head { display: flex; flex-wrap: wrap; gap: 8px 18px; font-size: 12px; color: var(--muted); }
-    .diag-head code { font-family: var(--mono); color: var(--brand); font-weight: 700; }
-    .diag-text { font-size: 13.5px; line-height: 1.65; color: var(--ink-strong); }
-
-    .section-label {
-      font-size: 11.5px; font-weight: 700; color: var(--muted); letter-spacing: 0.04em;
-      display: flex; align-items: center; gap: 8px;
-    }
-    .runbook-box {
-      border: 1px solid #d9cdf0; background: #fbf8ff; border-radius: 10px;
-      padding: 9px 11px; display: flex; flex-direction: column; gap: 6px;
-    }
-    .runbook-box.degraded { border-color: #f0d4a8; background: #fffaf2; }
-    .runbook-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .runbook-src {
-      font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 5px;
-      background: var(--brand-soft); color: var(--brand);
-    }
-    .runbook-src.builtin { background: #e9ebf0; color: var(--muted); }
-    .runbook-title { font-size: 12px; font-weight: 700; color: var(--ink-strong); }
-    .runbook-text {
-      font-size: 12px; line-height: 1.7; color: var(--ink);
-      max-height: 86px; overflow-y: auto; white-space: pre-wrap;
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 1px;
     }
 
-    .log-list { display: flex; flex-direction: column; gap: 5px; }
-    .log-item {
-      display: flex; gap: 8px; align-items: baseline; font-size: 11.5px;
-      font-family: var(--mono); background: var(--card); border: 1px solid var(--line);
-      border-radius: 7px; padding: 5px 8px; color: var(--ink);
+    .nav {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
     }
-    .log-level { font-weight: 700; font-size: 10.5px; flex: none; }
-    .log-level.ERROR { color: var(--danger); }
-    .log-level.WARN { color: var(--warn); }
-    .log-level.INFO { color: var(--muted); }
-
-    .timeline { display: flex; flex-direction: column; gap: 7px; }
-    .tl-item {
-      display: flex; align-items: baseline; gap: 8px; font-size: 12.5px;
-      padding: 7px 10px; border-radius: 8px; background: var(--card); border: 1px solid var(--line);
+    .nav-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 9px 12px;
+      border: 0;
+      border-radius: 10px;
+      background: transparent;
+      color: var(--ink);
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease;
+      text-align: left;
     }
-    .tl-node {
-      font-family: var(--mono); font-size: 11.5px; font-weight: 700; color: var(--brand);
-      background: var(--brand-soft); padding: 1px 7px; border-radius: 5px; flex: none;
+    .nav-btn:hover { background: rgba(76, 79, 105, 0.06); }
+    .nav-btn.active {
+      background: var(--white);
+      color: var(--brand);
+      font-weight: 600;
+      box-shadow: 0 1px 4px rgba(76, 79, 105, 0.06);
     }
-    .tl-ms { margin-left: auto; font-family: var(--mono); font-size: 11px; color: var(--muted); flex: none; }
-
-    /* HITL 高危审批卡 */
-    .approval-card {
-      background: var(--white); border: 1.5px solid var(--brand); border-radius: 13px;
-      padding: 15px 16px; display: flex; flex-direction: column; gap: 10px;
-      box-shadow: 0 6px 20px rgba(136, 57, 239, 0.08);
-    }
-    .approval-card.closed { border-color: var(--line); box-shadow: none; }
-    .approval-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .approval-title { font-size: 14px; font-weight: 700; color: var(--brand); }
-    .approval-card.closed .approval-title { color: var(--ink-strong); }
-    .kv-grid {
-      display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px 12px;
-      font-size: 12px; background: var(--card); padding: 10px 12px; border-radius: 9px;
-    }
-    .kv-grid code { font-family: var(--mono); color: var(--ink-strong); font-weight: 600; word-break: break-all; }
-    .countdown { font-family: var(--mono); font-weight: 700; color: var(--ok); }
-    .countdown.urgent { color: var(--danger); }
-    .countdown.expired { color: var(--muted); }
-    .approval-acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .approval-note { flex: 1 1 100%; min-width: 140px; }
-    details.editor { border: 1px dashed var(--line); border-radius: 9px; padding: 7px 10px; background: var(--card); }
-    details.editor summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--ink-strong); }
-    details.editor .hint { font-size: 11.5px; color: var(--muted); margin: 6px 0; line-height: 1.6; }
-    details.editor textarea { margin-top: 4px; }
-
-    .result-box {
-      padding: 10px 12px; border-radius: 9px; font-size: 12.5px; line-height: 1.6;
-      font-family: var(--mono); white-space: pre-wrap; word-break: break-word;
-      max-height: 260px; overflow-y: auto;
-    }
-    .result-box.ok { background: var(--ok-soft); color: #145c3a; border: 1px solid #b5e4cd; }
-    .result-box.err { background: var(--danger-soft); color: #9c0d2c; border: 1px solid #f3b5c4; }
-
-    /* 右列：分段视图 */
-    .seg { display: flex; gap: 4px; background: var(--white); border: 1px solid var(--line); border-radius: 10px; padding: 3px; }
-    .seg button {
-      flex: 1; border: none; background: transparent; padding: 6px 4px; font-size: 12px; border-radius: 7px;
+    .nav-badge {
+      font-size: 11px;
+      font-family: var(--mono);
+      padding: 1px 7px;
+      border-radius: 99px;
+      background: var(--bg);
       color: var(--muted);
     }
-    .seg button.active { background: var(--brand-soft); color: var(--brand); }
-    .right-list { display: flex; flex-direction: column; gap: 8px; max-height: 560px; overflow-y: auto; }
-    .list-item {
-      background: var(--white); border: 1px solid var(--line); border-radius: 9px;
-      padding: 8px 10px; font-size: 11.5px; display: flex; flex-direction: column; gap: 4px;
-      cursor: pointer;
+    .nav-btn.active .nav-badge {
+      background: var(--brand-soft);
+      color: var(--brand);
     }
-    .list-item:hover { border-color: var(--brand); }
-    .list-item.active { border-color: var(--brand); box-shadow: 0 0 0 2px var(--brand-soft); }
-    .list-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
-    .list-id { font-family: var(--mono); font-weight: 700; color: var(--ink-strong); }
-    .list-meta { color: var(--muted); font-size: 11px; }
-    .audit-detail { color: var(--muted); font-family: var(--mono); font-size: 11px; word-break: break-all; }
-    .empty-tip { font-size: 12px; color: var(--muted); padding: 12px 4px; line-height: 1.7; }
 
-    /* 轻提示 */
-    .toast {
-      position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 16px);
-      background: #2c2f45; color: #fff; padding: 10px 16px; border-radius: 10px;
-      font-size: 12.5px; max-width: 620px; line-height: 1.55; box-shadow: 0 8px 26px rgba(0,0,0,0.22);
-      opacity: 0; pointer-events: none; transition: all 0.22s ease; z-index: 60;
+    /* 侧栏角色卡片 */
+    .side-section {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.55);
+      border: 1px solid var(--line-soft);
     }
-    .toast.show { opacity: 1; transform: translate(-50%, 0); }
-    .toast.err { background: #9c0d2c; }
+    .side-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .role-select {
+      width: 100%;
+      padding: 7px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: var(--white);
+      color: var(--ink-strong);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      outline: none;
+    }
+    .role-select:focus { border-color: var(--brand); }
+    .role-hint {
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    .role-hint b { color: var(--brand); font-weight: 600; }
+
+    /* 侧栏底部集群健康速览 */
+    .side-footer {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .mini-svc-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .mini-svc {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      padding: 5px 8px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.45);
+    }
+    .mini-svc-left { display: flex; align-items: center; gap: 7px; color: var(--ink-strong); font-weight: 500; }
+    .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+    .dot.healthy { background: var(--ok); }
+    .dot.degraded { background: var(--warn); }
+    .dot.critical { background: var(--danger); }
+
+    /* 右侧浮纸主画布（言据标志性 #EAECF0 圆角浮纸） */
+    .main {
+      flex: 1;
+      min-width: 0;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      box-shadow: var(--shadow-sheet);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--line-soft);
+      background: rgba(245, 246, 249, 0.7);
+    }
+    .steps-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .step-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 99px;
+      background: var(--white);
+      border: 1px solid var(--line-soft);
+      color: var(--ink);
+      font-weight: 500;
+    }
+    .step-pill.active {
+      background: var(--brand-soft);
+      border-color: rgba(136, 57, 239, 0.25);
+      color: var(--brand);
+      font-weight: 600;
+    }
+    .step-arrow { color: var(--muted); opacity: 0.6; }
+
+    .btn {
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 15px;
+      border-radius: 10px;
+      border: 1px solid var(--line);
+      background: var(--white);
+      color: var(--ink-strong);
+      cursor: pointer;
+      transition: all 0.14s ease;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
+    .btn.primary {
+      background: var(--brand);
+      border-color: var(--brand);
+      color: #fff;
+    }
+    .btn.primary:hover:not(:disabled) { background: var(--brand-dark); border-color: var(--brand-dark); color: #fff; }
+    .btn.danger { background: var(--danger-soft); border-color: #f3c1cd; color: var(--danger); }
+    .btn.danger:hover:not(:disabled) { background: var(--danger); border-color: var(--danger); color: #fff; }
+    .btn.subtle { background: var(--card); color: var(--ink); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    /* 内容滚动区 */
+    .content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 26px 32px;
+      max-width: 1080px;
+      width: 100%;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+    .view { display: none; flex-direction: column; gap: 18px; }
+    .view.active { display: flex; }
+
+    /* 区块标题 */
+    .sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .sec-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--ink-strong);
+    }
+    .sec-note { font-size: 12px; color: var(--muted); }
+
+    /* 白色焦点卡片（对齐言据输入框纯白提亮质感） */
+    .white-card {
+      background: var(--white);
+      border: 1px solid var(--line);
+      border-radius: 15px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow-card);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    /* 演练控制台顶卡 */
+    .trigger-row {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .scenario-select {
+      flex: 1;
+      min-width: 240px;
+      padding: 10px 13px;
+      border-radius: 11px;
+      border: 1px solid var(--line);
+      background: var(--card);
+      color: var(--ink-strong);
+      font-family: var(--sans);
+      font-size: 13.5px;
+      font-weight: 500;
+      outline: none;
+    }
+    .scenario-select:focus { border-color: var(--brand); background: var(--white); }
+    .scenario-desc {
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+
+    /* 4 个模拟服务：2x2 清晰网格，带中文名 + 中文状态 */
+    .svc-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+    .svc-card {
+      background: var(--white);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 0.2s ease, background 0.2s ease;
+    }
+    .svc-card.critical { border-color: #ec92a7; background: #fff9fb; }
+    .svc-card.degraded { border-color: #ecc98c; background: #fffdf8; }
+    .svc-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .svc-cn { font-size: 14px; font-weight: 700; color: var(--ink-strong); }
+    .svc-en { font-size: 11.5px; font-family: var(--mono); color: var(--muted); margin-top: 2px; }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .status-pill.healthy { background: var(--ok-soft); color: var(--ok); }
+    .status-pill.degraded { background: var(--warn-soft); color: var(--warn); }
+    .status-pill.critical { background: var(--danger-soft); color: var(--danger); }
+    .status-pill.brand { background: var(--brand-soft); color: var(--brand); }
+    .status-pill.muted { background: var(--bg); color: var(--muted); }
+
+    .svc-meta-line {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--muted);
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--line-soft);
+    }
+    .svc-meta-line code { font-family: var(--mono); color: var(--ink-strong); font-weight: 600; }
+    .svc-metrics {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+    }
+    .metric-cell { display: flex; flex-direction: column; gap: 2px; }
+    .metric-k { font-size: 11px; color: var(--muted); }
+    .metric-v { font-size: 13px; font-family: var(--mono); font-weight: 700; color: var(--ink-strong); }
+    .metric-v.bad { color: var(--danger); }
+
+    /* AI 诊断与审批卡 */
+    .empty-guide {
+      background: var(--card);
+      border: 1px dashed var(--line);
+      border-radius: 14px;
+      padding: 28px 20px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13.5px;
+      line-height: 1.7;
+    }
+    .diag-summary {
+      font-size: 14px;
+      line-height: 1.72;
+      color: var(--ink-strong);
+    }
+    .trace-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .trace-item {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+      font-size: 12.5px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: var(--card);
+      border: 1px solid var(--line-soft);
+    }
+    .trace-tag {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--brand);
+      background: var(--brand-soft);
+      padding: 2px 8px;
+      border-radius: 6px;
+      flex: none;
+    }
+
+    .approval-box {
+      background: var(--white);
+      border: 1.5px solid rgba(136, 57, 239, 0.45);
+      border-radius: 15px;
+      padding: 18px 20px;
+      box-shadow: 0 8px 24px rgba(136, 57, 239, 0.08);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .approval-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 10px 18px;
+      padding: 12px 14px;
+      border-radius: 11px;
+      background: var(--card);
+      font-size: 12.5px;
+    }
+    .approval-grid span.k { color: var(--muted); margin-right: 6px; }
+    .approval-grid strong { color: var(--ink-strong); font-weight: 600; }
+    .approval-grid code { font-family: var(--mono); color: var(--brand); font-weight: 600; }
+    .approval-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .outcome-banner {
+      padding: 12px 14px;
+      border-radius: 11px;
+      font-size: 13px;
+      line-height: 1.65;
+    }
+    .outcome-banner.ok { background: var(--ok-soft); color: #16603e; border: 1px solid #bce4ce; }
+    .outcome-banner.err { background: var(--danger-soft); color: #9c0d2c; border: 1px solid #f4b8c6; }
+    .raw-details {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .raw-details summary { cursor: pointer; user-select: none; }
+    .raw-details pre {
+      margin-top: 8px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: var(--card);
+      border: 1px solid var(--line-soft);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      overflow-x: auto;
+      color: var(--ink);
+    }
+
+    /* 审批记录 / 审计黑匣子列表 */
+    .record-list { display: flex; flex-direction: column; gap: 10px; }
+    .record-card {
+      background: var(--white);
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      padding: 13px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      cursor: pointer;
+      transition: border-color 0.14s ease;
+    }
+    .record-card:hover { border-color: var(--brand); }
+    .record-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .record-title { font-size: 13.5px; font-weight: 600; color: var(--ink-strong); }
+    .record-sub { font-size: 12px; color: var(--muted); line-height: 1.55; }
+
+    /* 响应式（手机端 390px 零溢出） */
+    @media (max-width: 960px) {
+      .shell { flex-direction: column; padding: 0; }
+      .sidebar { width: 100%; padding: 12px 14px; gap: 10px; }
+      .nav { flex-direction: row; overflow-x: auto; }
+      .nav-btn { width: auto; white-space: nowrap; }
+      .side-footer { display: none; }
+      .main { border-radius: 0; border-left: 0; border-right: 0; }
+      .content { padding: 14px 14px 28px; }
+      .svc-grid, .approval-grid { grid-template-columns: 1fr; }
+      .svc-metrics { grid-template-columns: repeat(2, 1fr); }
+    }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-dot">守</div>
-      <div>
-        <h1>值守 · OpsCopilot</h1>
-        <span>LangGraph 中断审批 · RBAC 权限隔离 · ETag 防漂移 · 幂等审计 · 言据 MCP 规范库</span>
-      </div>
-    </div>
-    <div class="top-controls">
-      <span class="pill muted" id="mcp-pill">言据 MCP：检测中…</span>
-      <span class="pill muted" id="ttl-pill">审批有效期 15:00</span>
-      <label style="font-size:12px;color:var(--muted)" for="role-select">当前值班角色</label>
-      <select id="role-select">
-        <option value="sre">值班 SRE（可审批高危变更）</option>
-        <option value="intern">实习研发（仅只读诊断视图）</option>
-        <option value="admin">值班负责人（管理员）</option>
-      </select>
-      <span class="pill" id="rbac-pill">可见工具：7 个</span>
-      <button id="btn-reset" type="button">重置靶场</button>
-    </div>
-  </header>
-
-  <main class="grid">
-    <!-- 左列：故障剧本与微服务状态 -->
-    <section class="panel">
-      <div class="panel-title">故障演练靶场 <span class="panel-sub" id="active-scenario-tag">集群健康</span></div>
-      <div class="scenario-box">
-        <select id="scenario-select"></select>
-        <div class="scenario-desc" id="scenario-desc">选择一个真实故障剧本，点击下方按钮注入故障并启动 LangGraph 应急排查。</div>
-        <button class="primary" id="btn-run-scenario" type="button">注入故障并启动应急 Agent</button>
-      </div>
-      <div class="panel-title" style="margin-top:4px">微服务集群实时状态</div>
-      <div class="svc-list" id="svc-list"></div>
-    </section>
-
-    <!-- 中列：Agent 诊断轨迹与 HITL 审批卡 -->
-    <section class="panel">
-      <div class="panel-title">
-        <span>Agent 应急排查与人工审批（HITL）</span>
-        <span class="panel-sub" id="incident-status-tag">待命</span>
-      </div>
-      <div id="agent-stage">
-        <div class="stage-empty">
-          在左侧选择一个故障剧本并点击「注入故障并启动应急 Agent」，<br>
-          观察 LangGraph 如何自动只读排查、挂起高危审批、校验 ETag 与幂等键。
+  <div class="shell">
+    <!-- 左侧无框冷灰边栏（言据同款） -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">守</div>
+        <div>
+          <div class="brand-name">值守 · OpsCopilot</div>
+          <div class="brand-sub">高危变更受控应急 Agent</div>
         </div>
       </div>
-    </section>
 
-    <!-- 右列：审计 / 审批队列 / 故障单 -->
-    <section class="panel">
-      <div class="seg" id="right-tabs">
-        <button type="button" data-tab="audit" class="active">审计流</button>
-        <button type="button" data-tab="approvals">审批队列</button>
-        <button type="button" data-tab="incidents">故障单</button>
+      <nav class="nav" id="nav">
+        <button class="nav-btn active" data-view="console" type="button">
+          <span>故障演练台</span>
+          <span class="nav-badge" id="nav-badge-console">演练</span>
+        </button>
+        <button class="nav-btn" data-view="approvals" type="button">
+          <span>审批记录</span>
+          <span class="nav-badge" id="nav-badge-approvals">0</span>
+        </button>
+        <button class="nav-btn" data-view="audit" type="button">
+          <span>操作审计</span>
+          <span class="nav-badge" id="nav-badge-audit">0</span>
+        </button>
+      </nav>
+
+      <div class="side-section">
+        <div class="side-label"><span>当前值班角色（权限隔离）</span></div>
+        <select class="role-select" id="role-select">
+          <option value="sre">值班 SRE（可排查 + 审批变更）</option>
+          <option value="intern">实习研发（仅只读排查）</option>
+          <option value="admin">值班负责人（全部权限）</option>
+        </select>
+        <div class="role-hint" id="role-hint">当前可见 <b>7</b> 个工具（含 <b>3</b> 个受控写操作）</div>
       </div>
-      <div class="panel-title"><span id="right-title">不可变审计日志</span><span class="panel-sub" id="right-sub">SQLite WAL</span></div>
-      <div class="right-list" id="right-body"></div>
-    </section>
-  </main>
 
-  <div class="toast" id="toast"></div>
+      <div class="side-footer">
+        <div class="side-section">
+          <div class="side-label"><span>模拟集群状态</span><span id="side-cluster-status">全部正常</span></div>
+          <div class="mini-svc-list" id="mini-svc-list"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- 右侧浮纸主画布 -->
+    <main class="main">
+      <header class="topbar">
+        <div class="steps-bar">
+          <span class="step-pill active" id="step-1">① 选故障注入</span>
+          <span class="step-arrow">→</span>
+          <span class="step-pill" id="step-2">② AI 自动排查</span>
+          <span class="step-arrow">→</span>
+          <span class="step-pill" id="step-3">③ 人工审批执行</span>
+        </div>
+        <button class="btn" id="btn-reset" type="button">恢复集群正常</button>
+      </header>
+
+      <div class="content">
+        <!-- 视图一：故障演练台 -->
+        <section class="view active" id="view-console">
+          <!-- 步骤 1：选择并注入故障 -->
+          <div class="white-card">
+            <div class="sec-head">
+              <div class="sec-title">第一步：模拟一个线上故障</div>
+              <div class="sec-note" id="active-scenario-note">当前状态：系统平稳运行中</div>
+            </div>
+            <div class="trigger-row">
+              <select class="scenario-select" id="scenario-select"></select>
+              <button class="btn primary" id="btn-run-scenario" type="button">模拟故障并启动 AI 排查</button>
+            </div>
+            <div class="scenario-desc" id="scenario-desc">选择一个场景，系统会故意让对应的模拟服务出故障，并叫醒 AI 自动排查。</div>
+          </div>
+
+          <!-- 步骤 2 & 3：AI 排查结果与人工审批 -->
+          <div id="agent-stage">
+            <div class="empty-guide">
+              点击上方紫色按钮 <b>「模拟故障并启动 AI 排查」</b> 开始体验：<br>
+              AI 会先自动查指标、翻日志、找真凶；遇到“回滚 / 限流 / 重启”等危险操作时，会停在这里等你拍板。
+            </div>
+          </div>
+
+          <!-- 模拟集群：4 个服务清晰卡片 -->
+          <div class="sec-head">
+            <div class="sec-title">模拟线上集群（4 个核心微服务）</div>
+            <div class="sec-note">每个服务带独立「配置锁版本」，防止审批过期覆盖新改动</div>
+          </div>
+          <div class="svc-grid" id="svc-grid"></div>
+        </section>
+
+        <!-- 视图二：审批记录 -->
+        <section class="view" id="view-approvals">
+          <div class="sec-head">
+            <div class="sec-title">高危变更审批记录</div>
+            <div class="sec-note">点击任意一条可查看当时锁定的版本与执行结果</div>
+          </div>
+          <div class="record-list" id="approvals-list"></div>
+        </section>
+
+        <!-- 视图三：操作审计 -->
+        <section class="view" id="view-audit">
+          <div class="sec-head">
+            <div class="sec-title">不可变操作审计（黑匣子）</div>
+            <div class="sec-note">持久化写入 SQLite WAL，记录每一次排查、审批与拦截</div>
+          </div>
+          <div class="record-list" id="audit-list"></div>
+        </section>
+      </div>
+    </main>
+  </div>
 
   <script>
+    const SVC_CN = {
+      'gateway-api': '网关入口',
+      'order-service': '订单服务',
+      'payment-service': '支付服务',
+      'search-service': '检索服务',
+    };
+    const SVC_STATUS_CN = {
+      healthy: { label: '正常', cls: 'healthy' },
+      degraded: { label: '受损', cls: 'degraded' },
+      critical: { label: '故障', cls: 'critical' },
+    };
+    const APR_STATUS_CN = {
+      pending: { label: '等待审批', cls: 'degraded' },
+      executed: { label: '已执行修复', cls: 'healthy' },
+      rejected: { label: '已拒绝', cls: 'critical' },
+      expired_version: { label: '版本已过期（拦截）', cls: 'critical' },
+      expired_timeout: { label: '审批已超时', cls: 'critical' },
+      failed: { label: '已作废', cls: 'muted' },
+    };
+    const TOOL_CN = {
+      rollback_release: '回滚到上一稳定版本',
+      set_rate_limit: '下调网关限流阈值',
+      restart_service: '滚动重启服务实例',
+      none: '无需高危操作',
+    };
+    const NODE_CN = {
+      diagnose: '① 自动只读排查',
+      plan_action: '② 根因定位与方案',
+      approval_gate: '③ 人工审批拍板',
+      execute_action: '④ 受控执行与复检',
+      finish_readonly: '② 只读诊断归档',
+    };
+    const EVENT_CN = {
+      fault_injected: '注入模拟故障',
+      approval_requested: '发起高危变更审批',
+      write_action_executed: '批准执行并复检恢复',
+      approval_rejected: '人工拒绝变更',
+      version_conflict_blocked: '配置版本冲突硬拦截',
+      idempotent_replay: '命中幂等键（拦截重复提交）',
+      rbac_write_tool_hidden: '权限隔离（对实习生隐藏写工具）',
+      rbac_approval_blocked: '越权审批拦截',
+      external_config_bumped: '模拟外部人员修改配置',
+      sandbox_reset: '重置模拟集群',
+      incident_closed_readonly: '只读诊断完成（无危险改动）',
+      approval_abandoned: '服务重启，旧待审单自动作废',
+    };
+    const ROLE_CN = {
+      intern: '实习研发',
+      sre: '值班 SRE',
+      admin: '值班负责人',
+    };
+
     const state = {
+      view: 'console',
       scenarios: [],
       roles: {},
-      config: {},
-      currentIncident: null,
-      currentApproval: null,
+      incident: null,
+      approval: null,
       lastResult: null,
-      approvals: [],
-      incidents: [],
-      audit: [],
-      rightTab: 'audit',
     };
 
     const $ = s => document.querySelector(s);
-    let toastTimer = null;
-    let countdownTimer = null;
+    const svcLabel = name => SVC_CN[name] ? `${SVC_CN[name]}（${name}）` : (name || '-');
+    const esc = s => String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-    function toast(message, isError) {
-      const el = $('#toast');
-      el.textContent = message;
-      el.className = 'toast show' + (isError ? ' err' : '');
-      clearTimeout(toastTimer);
-      toastTimer = setTimeout(() => { el.className = 'toast' + (isError ? ' err' : ''); }, 4600);
+    function fmtTime(iso) {
+      if (!iso) return '';
+      try {
+        return new Date(iso).toLocaleTimeString('zh-CN', { hour12: false });
+      } catch (e) { return String(iso).slice(11, 19); }
+    }
+
+    function fmtActionDetail(tool, args) {
+      const a = args || {};
+      const s = svcLabel(a.service);
+      if (tool === 'rollback_release') return `将 ${s} 回滚至版本 ${a.target_version || ''}`;
+      if (tool === 'set_rate_limit') return `将 ${s} 限流阈值调整为 ${a.max_qps || ''} QPS`;
+      if (tool === 'restart_service') return `对 ${s} 执行滚动重启`;
+      return TOOL_CN[tool] || tool;
     }
 
     async function api(url, opts) {
       const r = await fetch(url, {
         method: (opts && opts.method) || 'GET',
-        headers: {'Content-Type': 'application/json'},
+        headers: { 'Content-Type': 'application/json' },
         body: opts && opts.body ? JSON.stringify(opts.body) : undefined,
       });
-      let data = null;
-      try { data = await r.json(); } catch (e) { data = null; }
-      if (!r.ok) {
-        const detail = data && data.detail ? (typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail)) : ('HTTP ' + r.status);
-        throw new Error(detail);
-      }
+      const data = await r.json();
+      if (!r.ok) throw new Error(data.detail || ('请求失败 ' + r.status));
       return data;
     }
 
-    function esc(value) {
-      return String(value == null ? '' : value)
-        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    }
-
-    function fmtTime(iso) {
-      if (!iso) return '-';
-      const d = new Date(iso);
-      if (isNaN(d.getTime())) return iso;
-      return d.toLocaleTimeString('zh-CN', {hour12: false});
-    }
-
-    function remainSeconds(iso) {
-      if (!iso) return null;
-      const t = Date.parse(iso);
-      if (isNaN(t)) return null;
-      return Math.round((t - Date.now()) / 1000);
-    }
-
-    function fmtRemain(sec) {
-      if (sec === null) return '不限时';
-      if (sec <= 0) return '已过期';
-      const m = Math.floor(sec / 60), s = sec % 60;
-      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-    }
-
-    // ---------- 顶部状态 ----------
-
-    function renderConfig() {
-      const mcp = state.config.mcp || {};
-      const pill = $('#mcp-pill');
-      if (!mcp.configured) {
-        pill.className = 'pill muted';
-        pill.textContent = '言据 MCP：未配置（内置规范兜底）';
-        pill.title = '设置 OPS_MCP_DEMO=1 或 YANJU_MCP_CMD / YANJU_MCP_URL 即可接入企业规范库';
-      } else if (mcp.connected) {
-        pill.className = 'pill ok';
-        pill.textContent = `言据 MCP：已连接 · ${mcp.server || 'server'}`;
-        pill.title = mcp.transport || '';
-      } else if (mcp.last_error) {
-        pill.className = 'pill warn';
-        pill.textContent = '言据 MCP：连接失败（自动降级内置规范）';
-        pill.title = mcp.last_error;
-      } else {
-        pill.className = 'pill muted';
-        pill.textContent = '言据 MCP：已配置（按需连接）';
-        pill.title = '首次规范检索时建立连接';
-      }
-      const ttl = Number(state.config.approval_ttl_seconds || 900);
-      $('#ttl-pill').textContent = `审批有效期 ${String(Math.floor(ttl / 60)).padStart(2, '0')}:${String(ttl % 60).padStart(2, '0')}`;
-    }
-
-    function updateRbacPill() {
-      const role = $('#role-select').value;
-      const info = state.roles[role];
-      const count = info ? info.tools.length : 0;
-      const writeCount = info ? info.tools.filter(t => t.risk === 'write').length : 0;
-      $('#rbac-pill').textContent = `RBAC 可见工具：${count} 个（写操作 ${writeCount} 个）`;
-    }
-
-    // ---------- 左列 ----------
-
-    function renderServices(snap) {
-      $('#active-scenario-tag').textContent = snap.active_scenario ? ('演练中: ' + snap.active_scenario) : '集群健康';
-      const box = $('#svc-list');
-      box.innerHTML = '';
-      Object.values(snap.services || {}).forEach(s => {
-        const div = document.createElement('div');
-        div.className = 'svc-card ' + s.status;
-        div.innerHTML = `
-          <div class="svc-top">
-            <span class="svc-name">${esc(s.name)}</span>
-            <span class="badge ${esc(s.status)}">${esc(s.status.toUpperCase())} · ${esc(s.current_version)} · ETag v${esc(s.config_version)}</span>
-          </div>
-          <div class="svc-metrics">
-            <div>错误率 <b>${esc(s.error_rate_pct)}%</b></div>
-            <div>P99 <b>${esc(s.p99_ms)}ms</b></div>
-            <div>QPS <b>${esc(s.qps)}</b></div>
-            <div>CPU <b>${esc(s.cpu_pct)}%</b></div>
-            <div>连接池 <b>${esc(s.db_conn_pct)}%</b></div>
-            <div>限流 <b>${esc(s.rate_limit_qps || '-')}</b></div>
-          </div>
-        `;
-        box.appendChild(div);
+    function setSteps(activeStep) {
+      [1, 2, 3].forEach(i => {
+        $('#step-' + i).classList.toggle('active', i <= activeStep);
       });
     }
 
-    // ---------- 中央舞台 ----------
-
-    function runbookHtml(inc) {
-      const rb = (inc.evidence || {}).runbook;
-      if (!rb) return '';
-      const isMcp = rb.source === 'yanju-mcp';
-      const degraded = !!rb.degraded;
-      const srcLabel = isMcp ? '言据 MCP' : '内置规范';
-      const cite = (rb.citations || [])[0];
-      const citeHtml = cite ? `<span class="list-meta">${esc(cite.doc_id)} · ${esc(cite.version)}</span>` : '';
-      const warn = degraded
-        ? `<div class="list-meta">MCP 不可达已降级：${esc(rb.degrade_reason || '')}</div>` : '';
-      return `
-        <div class="runbook-box ${degraded ? 'degraded' : ''}">
-          <div class="runbook-head">
-            <span class="runbook-src ${isMcp ? '' : 'builtin'}">${srcLabel}</span>
-            <span class="runbook-title">${esc(rb.title || '应急规范')}</span>
-            ${citeHtml}
-          </div>
-          ${warn}
-          <div class="runbook-text">${esc(rb.text || '')}</div>
-        </div>
-      `;
+    function updateRoleHint() {
+      const role = $('#role-select').value;
+      const info = state.roles[role];
+      const total = info ? info.tools.length : 0;
+      const writes = info ? info.tools.filter(t => t.risk === 'write').length : 0;
+      $('#role-hint').innerHTML = writes > 0
+        ? `当前 AI 可见 <b>${total}</b> 个工具（含 <b>${writes}</b> 个高危变更工具，执行前须审批）`
+        : `当前 AI 仅可见 <b>${total}</b> 个只读工具（写工具已对模型隐藏，无法发起变更）`;
     }
 
-    function logHtml(inc) {
-      const root = inc.root_service;
-      const logs = ((inc.evidence || {}).logs || {})[root] || [];
-      const important = logs.filter(l => ['ERROR', 'WARN'].includes(String(l.level || '').toUpperCase())).slice(0, 3);
-      if (!important.length) return '';
-      return `
-        <div class="section-label">关键报错日志 · ${esc(root)}</div>
-        <div class="log-list">
-          ${important.map(l => `
-            <div class="log-item">
-              <span class="log-level ${esc(String(l.level || '').toUpperCase())}">${esc(l.level)}</span>
-              <span>${esc(l.msg)}</span>
+    function renderServices(snap) {
+      const list = Object.values(snap.services || {});
+      const badCount = list.filter(s => s.status !== 'healthy').length;
+      $('#side-cluster-status').textContent = badCount ? `${badCount} 个异常` : '全部正常';
+      $('#active-scenario-note').textContent = badCount
+        ? `当前检测到 ${badCount} 个服务异常`
+        : '当前状态：系统平稳运行中';
+
+      // 左侧迷你状态条
+      const mini = $('#mini-svc-list');
+      mini.innerHTML = list.map(s => {
+        const st = SVC_STATUS_CN[s.status] || SVC_STATUS_CN.healthy;
+        return `
+          <div class="mini-svc">
+            <span class="mini-svc-left"><span class="dot ${st.cls}"></span>${esc(SVC_CN[s.name] || s.name)}</span>
+            <span style="font-size:11.5px;color:${st.cls === 'healthy' ? 'var(--ok)' : (st.cls === 'critical' ? 'var(--danger)' : 'var(--warn)')};font-weight:600">${st.label}</span>
+          </div>`;
+      }).join('');
+
+      // 主画布 2x2 清晰服务卡
+      const grid = $('#svc-grid');
+      grid.innerHTML = list.map(s => {
+        const st = SVC_STATUS_CN[s.status] || SVC_STATUS_CN.healthy;
+        const errBad = Number(s.error_rate_pct) >= 5;
+        const p99Bad = Number(s.p99_ms) >= 500;
+        const cpuBad = Number(s.cpu_pct) >= 85;
+        const dbBad = Number(s.db_conn_pct) >= 85;
+        return `
+          <div class="svc-card ${st.cls}">
+            <div class="svc-top">
+              <div>
+                <div class="svc-cn">${esc(SVC_CN[s.name] || s.name)}</div>
+                <div class="svc-en">${esc(s.name)} · ${esc(s.owner || '')}</div>
+              </div>
+              <span class="status-pill ${st.cls}"><span class="dot ${st.cls}"></span>${st.label}</span>
             </div>
-          `).join('')}
-        </div>
-      `;
+            <div class="svc-meta-line">
+              <span>当前版本 <code>${esc(s.current_version)}</code></span>
+              <span>配置锁 <code>#${s.config_version}</code></span>
+              <span>限流 <code>${s.rate_limit_qps || '未设'} QPS</code></span>
+            </div>
+            <div class="svc-metrics">
+              <div class="metric-cell"><span class="metric-k">错误率</span><span class="metric-v ${errBad ? 'bad' : ''}">${s.error_rate_pct}%</span></div>
+              <div class="metric-cell"><span class="metric-k">响应延迟</span><span class="metric-v ${p99Bad ? 'bad' : ''}">${s.p99_ms}ms</span></div>
+              <div class="metric-cell"><span class="metric-k">每秒请求</span><span class="metric-v">${s.qps}</span></div>
+              <div class="metric-cell"><span class="metric-k">CPU / 连接池</span><span class="metric-v ${(cpuBad || dbBad) ? 'bad' : ''}">${Math.round(s.cpu_pct)}% / ${Math.round(s.db_conn_pct)}%</span></div>
+            </div>
+          </div>`;
+      }).join('');
     }
 
-    function approvalHtml(apr) {
-      if (!apr) return '';
-      const isPending = apr.status === 'pending' || apr.status === 'deciding';
-      const remain = remainSeconds(apr.expires_at);
-      const expired = remain !== null && remain <= 0;
-      const countdownClass = expired ? 'expired' : (remain !== null && remain <= 60 ? 'urgent' : '');
-      const canAct = isPending && !expired;
-      const argsJson = JSON.stringify(apr.tool_args || {}, null, 2);
-      return `
-        <div class="approval-card ${canAct ? '' : 'closed'}" id="approval-card">
-          <div class="approval-head">
-            <span class="approval-title">${canAct ? '高危写操作人工审批单（LangGraph interrupt 挂起）' : '审批单归档'}</span>
-            <span class="badge ${esc(apr.status)}">${esc(apr.status)}</span>
-          </div>
-          <div class="kv-grid">
-            <div>审批单号：<code>${esc(apr.id)}</code></div>
-            <div>目标服务：<code>${esc(apr.service)}</code></div>
-            <div>拟执行工具：<code>${esc(apr.tool_name)}</code></div>
-            <div>绑定 ETag：<code>v${esc(apr.expected_version)}</code></div>
-            <div>${canAct ? '剩余有效期' : '决策时间'}：${canAct
-              ? `<span class="countdown ${countdownClass}" id="apr-countdown" data-expires="${esc(apr.expires_at || '')}">${apr.expires_at ? fmtRemain(remain) : '—'}</span>`
-              : `<code>${esc(fmtTime(apr.updated_at))}</code>`}</div>
-            <div>决策人：<code>${esc(apr.decided_by || '—')}</code></div>
-            <div style="grid-column:span 2">参数：<code>${esc(JSON.stringify(apr.tool_args || {}))}</code></div>
-            <div style="grid-column:span 2">幂等键：<code>${esc(apr.idempotency_key)}</code></div>
-            ${apr.decision_note ? `<div style="grid-column:span 2">结论：${esc(apr.decision_note)}</div>` : ''}
-          </div>
-          <div class="approval-acts">
-            <input class="approval-note" id="apr-note" placeholder="审批备注（可选，写入不可变审计）" value="">
-            <button class="primary" id="btn-approve" type="button" ${canAct ? '' : 'disabled'}>批准并执行</button>
-            <button class="danger" id="btn-reject" type="button" ${canAct ? '' : 'disabled'}>拒绝执行</button>
-            <button class="warn" id="btn-bump" type="button" ${canAct ? '' : 'disabled'}>模拟外部版本漂移</button>
-            <button id="btn-replay" type="button" ${apr.status === 'executed' ? '' : 'disabled'}>重复提交幂等校验</button>
-          </div>
-          ${canAct ? `
-          <details class="editor">
-            <summary>审批时修改参数（触发写操作参数闸门校验）</summary>
-            <div class="hint">仅允许修改本审批单锁定服务（${esc(apr.service)}）内的参数。非法参数会被拒绝且审批单保持待决策，可直接改正后重试。</div>
-            <textarea id="apr-args" rows="4" spellcheck="false">${esc(argsJson)}</textarea>
-          </details>` : ''}
-        </div>
-      `;
+    function summarizeOutcome(res) {
+      if (!res || !Object.keys(res).length) return null;
+      if (res.ok && res.idempotent_replay) {
+        return { cls: 'ok', text: '已命中幂等锁：这是重复提交的审批，系统直接返回首次执行结果，没有再次改动线上服务。' };
+      }
+      if (res.ok && res.mode === 'readonly') {
+        return { cls: 'ok', text: '已安全归档为只读诊断：未对模拟集群发起任何高危写操作。' };
+      }
+      if (res.ok && res.post_verification) {
+        const pv = res.post_verification;
+        const st = (SVC_STATUS_CN[pv.status] || {}).label || pv.status;
+        return { cls: 'ok', text: `变更执行成功，已自动复检：${svcLabel(pv.service)} 已恢复为「${st}」（当前错误率 ${pv.error_rate_pct}%，响应延迟 ${pv.p99_ms}ms）。` };
+      }
+      if (res.code === 'version_conflict') {
+        return { cls: 'err', text: `已拦截过期审批：审批单锁定的是配置锁 #${res.expected_version}，但服务当前已变为 #${res.live_version}，拒绝覆盖他人新改动。` };
+      }
+      if (res.code === 'rbac_denied') {
+        return { cls: 'err', text: '越权拦截：当前角色（实习研发）无权批准或执行高危写操作。' };
+      }
+      if (res.code === 'rejected') {
+        return { cls: 'err', text: '你已拒绝本次变更，线上服务保持原状未改动。' };
+      }
+      return { cls: res.ok ? 'ok' : 'err', text: res.message || '操作已处理。' };
     }
 
     function renderStage() {
-      const stage = $('#agent-stage');
-      const inc = state.currentIncident;
-      const apr = state.currentApproval;
-      if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+      const box = $('#agent-stage');
+      const inc = state.incident;
+      const apr = state.approval;
       if (!inc) {
-        $('#incident-status-tag').textContent = '待命';
+        setSteps(1);
+        box.innerHTML = `
+          <div class="empty-guide">
+            点击上方紫色按钮 <b>「模拟故障并启动 AI 排查」</b> 开始体验：<br>
+            AI 会先自动查指标、翻日志、找真凶；遇到“回滚 / 限流 / 重启”等危险操作时，会停在这里等你拍板。
+          </div>`;
         return;
       }
-      $('#incident-status-tag').textContent = `${inc.id} · ${inc.status}`;
-      stage.innerHTML = '';
 
+      setSteps(apr ? 3 : 2);
+      const wrap = document.createElement('div');
+      wrap.style.display = 'flex';
+      wrap.style.flexDirection = 'column';
+      wrap.style.gap = '14px';
+
+      // AI 诊断卡片
       const diag = document.createElement('div');
-      diag.className = 'diag-card';
+      diag.className = 'white-card';
       diag.innerHTML = `
-        <div class="diag-head">
-          <span>根因服务：<code>${esc(inc.root_service)}</code></span>
-          <span>告警来源：<code>${esc(inc.alert_service)}</code></span>
-          <span>当前角色：<code>${esc(inc.actor_role)}</code></span>
+        <div class="sec-head">
+          <div class="sec-title">第二步：AI 自动排查结论</div>
+          <span class="status-pill brand">定位根因：${esc(svcLabel(inc.root_service))}</span>
         </div>
-        <div class="diag-text">${esc(inc.diagnosis)}</div>
-        ${runbookHtml(inc)}
-        ${logHtml(inc)}
-        <div class="section-label">执行轨迹</div>
-        <div class="timeline">${(inc.timeline || []).map(t => `
-          <div class="tl-item">
-            <span class="tl-node">${esc(t.node)}</span>
-            <span>${esc(t.summary)}</span>
-            ${t.ms ? `<span class="tl-ms">${esc(t.ms)}ms</span>` : ''}
-          </div>
-        `).join('')}</div>
-      `;
+        <div class="diag-summary">${esc(inc.diagnosis)}</div>
+        <div class="trace-row">
+          ${(inc.timeline || []).map(t => `
+            <div class="trace-item">
+              <span class="trace-tag">${esc(NODE_CN[t.node] || t.node)}</span>
+              <span>${esc(t.summary)}</span>
+            </div>`).join('')}
+        </div>`;
+      wrap.appendChild(diag);
 
+      // 人工审批卡
       if (apr) {
-        const wrap = document.createElement('div');
-        wrap.innerHTML = approvalHtml(apr);
-        const card = wrap.firstElementChild;
-        stage.appendChild(card);
-
-        const bind = (sel, fn) => { const el = card.querySelector(sel); if (el) el.addEventListener('click', fn); };
-        bind('#btn-approve', () => handleDecide('approve'));
-        bind('#btn-reject', () => handleDecide('reject'));
-        bind('#btn-bump', simulateDrift);
-        bind('#btn-replay', () => handleDecide('approve', true));
-
-        // 倒计时
-        const cd = card.querySelector('#apr-countdown');
-        if (cd && cd.dataset.expires) {
-          countdownTimer = setInterval(() => {
-            if (!document.body.contains(cd)) { clearInterval(countdownTimer); return; }
-            const sec = remainSeconds(cd.dataset.expires);
-            cd.textContent = fmtRemain(sec);
-            cd.className = 'countdown ' + (sec !== null && sec <= 0 ? 'expired' : (sec !== null && sec <= 60 ? 'urgent' : ''));
-          }, 1000);
-        }
-      }
-
-      if (!apr) stage.appendChild(diag);
-
-      if (state.lastResult && Object.keys(state.lastResult).length) {
-        const res = document.createElement('div');
-        const ok = state.lastResult.ok === true;
-        res.className = 'result-box ' + (ok ? 'ok' : 'err');
-        res.textContent = JSON.stringify(state.lastResult, null, 2);
-        stage.appendChild(res);
-      }
-
-      // 诊断与证据放在动作卡之后：值班员先看到"要批什么"，再往下看"为什么批"
-      if (apr) stage.appendChild(diag);
-    }
-
-    function readEditedArgs() {
-      const el = document.querySelector('#apr-args');
-      if (!el) return null;
-      const raw = el.value.trim();
-      if (!raw) return null;
-      let parsed;
-      try { parsed = JSON.parse(raw); } catch (e) { throw new Error('参数不是合法 JSON：' + e.message); }
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-        throw new Error('参数必须是 JSON 对象');
-      }
-      const base = state.currentApproval ? JSON.stringify(state.currentApproval.tool_args || {}) : '{}';
-      if (JSON.stringify(parsed) === base) return null;
-      return parsed;
-    }
-
-    async function handleDecide(decision, replayOnly) {
-      const apr = state.currentApproval;
-      if (!apr) return;
-      const role = $('#role-select').value;
-      let edited = null;
-      try {
-        edited = replayOnly ? null : readEditedArgs();
-      } catch (e) {
-        toast(e.message, true);
-        return;
-      }
-      const noteEl = document.querySelector('#apr-note');
-      try {
-        const out = await api(`/approvals/${encodeURIComponent(apr.id)}/decide`, {
-          method: 'POST',
-          body: {
-            decision,
-            actor_role: role,
-            actor_name: role + '-user',
-            note: noteEl ? noteEl.value.trim() : '',
-            edited_args: edited,
-          },
-        });
-        state.currentApproval = out.approval;
-        state.currentIncident = out.incident;
-        state.lastResult = out.result;
-        renderStage();
-        await refreshAll();
-        const result = out.result || {};
-        if (result.ok) {
-          toast(result.idempotent_replay ? '命中幂等键：已返回首次执行回执，未发生第二次变更'
-            : `变更已执行：${apr.tool_name} → ${apr.service}，复检状态 ${(result.post_verification || {}).status || 'unknown'}`);
-        } else {
-          toast(`决策未执行：${result.code || 'unknown'} — ${result.message || ''}`, true);
-        }
-      } catch (e) {
-        toast('决策请求失败：' + e.message, true);
-      }
-    }
-
-    async function simulateDrift() {
-      const apr = state.currentApproval;
-      if (!apr) return;
-      try {
-        await api('/sandbox/bump-version', {
-          method: 'POST',
-          body: {service: apr.service, reason: '模拟审批等待期间另一值班员修改配置'},
-        });
-        await refreshAll();
-        toast(`已将 ${apr.service} 的线上 ETag +1：现在点「批准并执行」会触发 409 版本冲突拦截`);
-      } catch (e) {
-        toast('模拟漂移失败：' + e.message, true);
-      }
-    }
-
-    // ---------- 右列 ----------
-
-    function renderRight() {
-      const body = $('#right-body');
-      body.innerHTML = '';
-      const tab = state.rightTab;
-
-      if (tab === 'audit') {
-        $('#right-title').textContent = '不可变审计日志';
-        $('#right-sub').textContent = 'SQLite WAL';
-        if (!state.audit.length) { body.innerHTML = '<div class="empty-tip">暂无审计记录</div>'; return; }
-        state.audit.forEach(a => {
-          const div = document.createElement('div');
-          div.className = 'audit-item list-item';
-          div.style.cursor = 'default';
-          div.innerHTML = `
-            <div class="list-top">
-              <span class="list-id">${esc(a.event)}</span>
-              <span class="list-meta">${esc(a.actor)} (${esc(a.role)})</span>
-            </div>
-            <div class="audit-detail">${esc(JSON.stringify(a.detail))}</div>
-            <div class="list-meta">${esc(fmtTime(a.created_at))}</div>
-          `;
-          body.appendChild(div);
-        });
-        return;
-      }
-
-      if (tab === 'approvals') {
-        $('#right-title').textContent = '审批队列';
-        $('#right-sub').textContent = `${state.approvals.length} 条`;
-        if (!state.approvals.length) { body.innerHTML = '<div class="empty-tip">暂无审批单。注入故障并启动 Agent 后，高危变更会在这里挂起。</div>'; return; }
-        state.approvals.forEach(a => {
-          const div = document.createElement('div');
-          const active = state.currentApproval && state.currentApproval.id === a.id;
-          div.className = 'list-item' + (active ? ' active' : '');
-          const remain = remainSeconds(a.expires_at);
-          div.innerHTML = `
-            <div class="list-top">
-              <span class="list-id">${esc(a.id)}</span>
-              <span class="badge ${esc(a.status)}">${esc(a.status)}</span>
-            </div>
-            <div>${esc(a.tool_name)} → <b>${esc(a.service)}</b> · ETag v${esc(a.expected_version)}</div>
-            <div class="list-meta">${a.status === 'pending' ? (a.expires_at ? '剩余 ' + fmtRemain(remain) : '历史审批单（无有效期）') : esc(fmtTime(a.updated_at))}</div>
-          `;
-          div.addEventListener('click', () => loadApproval(a.id));
-          body.appendChild(div);
-        });
-        return;
-      }
-
-      $('#right-title').textContent = '故障单历史';
-      $('#right-sub').textContent = `${state.incidents.length} 条`;
-      if (!state.incidents.length) { body.innerHTML = '<div class="empty-tip">暂无故障单。</div>'; return; }
-      state.incidents.forEach(inc => {
-        const div = document.createElement('div');
-        const active = state.currentIncident && state.currentIncident.id === inc.id;
-        div.className = 'list-item' + (active ? ' active' : '');
-        div.innerHTML = `
-          <div class="list-top">
-            <span class="list-id">${esc(inc.id)}</span>
-            <span class="badge ${esc(inc.status)}">${esc(inc.status)}</span>
+        const st = APR_STATUS_CN[apr.status] || { label: apr.status, cls: 'muted' };
+        const isPending = apr.status === 'pending';
+        const card = document.createElement('div');
+        card.className = 'approval-box';
+        card.innerHTML = `
+          <div class="sec-head">
+            <div class="sec-title" style="color:var(--brand)">第三步：高危操作人工审批（AI 已暂停等待你拍板）</div>
+            <span class="status-pill ${st.cls}">${st.label}</span>
           </div>
-          <div>${esc(inc.alert_service)} → 根因 <b>${esc(inc.root_service || '-')}</b></div>
-          <div class="list-meta">${esc(inc.proposed_action || 'none')} · ${esc(fmtTime(inc.created_at))}</div>
-        `;
-        div.addEventListener('click', () => loadIncident(inc.id));
-        body.appendChild(div);
+          <div class="approval-grid">
+            <div><span class="k">拟执行操作：</span><strong>${esc(TOOL_CN[apr.tool_name] || apr.tool_name)}</strong></div>
+            <div><span class="k">目标服务：</span><strong>${esc(svcLabel(apr.service))}</strong></div>
+            <div><span class="k">具体内容：</span><strong>${esc(fmtActionDetail(apr.tool_name, apr.tool_args))}</strong></div>
+            <div><span class="k">锁定配置版本：</span><code>配置锁 #${apr.expected_version}</code></div>
+          </div>
+          <div class="approval-actions">
+            <button class="btn primary" id="btn-approve" type="button" ${isPending ? '' : 'disabled'}>批准并执行修复</button>
+            <button class="btn danger" id="btn-reject" type="button" ${isPending ? '' : 'disabled'}>拒绝执行</button>
+            <button class="btn subtle" id="btn-bump" type="button" ${isPending ? '' : 'disabled'}>演练：模拟别人先改了配置</button>
+            <button class="btn subtle" id="btn-replay" type="button" ${apr.status === 'executed' ? '' : 'disabled'}>演练：手抖重复提交（测幂等）</button>
+          </div>`;
+
+        const outcome = summarizeOutcome(state.lastResult);
+        if (outcome) {
+          const banner = document.createElement('div');
+          banner.className = 'outcome-banner ' + outcome.cls;
+          banner.textContent = outcome.text;
+          card.appendChild(banner);
+        }
+        if (state.lastResult && Object.keys(state.lastResult).length) {
+          const det = document.createElement('details');
+          det.className = 'raw-details';
+          det.innerHTML = `<summary>查看技术回执详情（幂等键：${esc(apr.idempotency_key)}）</summary><pre>${esc(JSON.stringify(state.lastResult, null, 2))}</pre>`;
+          card.appendChild(det);
+        }
+
+        card.querySelector('#btn-approve').addEventListener('click', () => handleDecide('approve'));
+        card.querySelector('#btn-reject').addEventListener('click', () => handleDecide('reject'));
+        card.querySelector('#btn-bump').addEventListener('click', async () => {
+          const r = await api('/sandbox/bump-version', {
+            method: 'POST',
+            body: { service: apr.service, reason: '模拟外部值班员修改了线上配置' },
+          });
+          await refreshAll();
+          state.lastResult = {
+            ok: false,
+            message: `已把 ${svcLabel(apr.service)} 的线上配置锁更新为 #${r.new_config_version}！现在再点「批准并执行修复」，就能看到系统拦截旧审批。`,
+          };
+          renderStage();
+        });
+        card.querySelector('#btn-replay').addEventListener('click', () => handleDecide('approve'));
+        wrap.appendChild(card);
+      } else {
+        const outcome = summarizeOutcome(state.lastResult);
+        if (outcome) {
+          const banner = document.createElement('div');
+          banner.className = 'outcome-banner ' + outcome.cls;
+          banner.textContent = outcome.text;
+          wrap.appendChild(banner);
+        }
+      }
+
+      box.replaceChildren(wrap);
+    }
+
+    function renderApprovalsList(items) {
+      $('#nav-badge-approvals').textContent = String(items.length);
+      const box = $('#approvals-list');
+      if (!items.length) {
+        box.innerHTML = '<div class="empty-guide">还没有审批记录。先去「故障演练台」模拟一次故障吧。</div>';
+        return;
+      }
+      box.innerHTML = items.map(a => {
+        const st = APR_STATUS_CN[a.status] || { label: a.status, cls: 'muted' };
+        return `
+          <div class="record-card">
+            <div class="record-top">
+              <span class="record-title">${esc(fmtActionDetail(a.tool_name, a.tool_args))}</span>
+              <span class="status-pill ${st.cls}">${st.label}</span>
+            </div>
+            <div class="record-sub">
+              单号 <code>${esc(a.id)}</code> · 锁定配置锁 #${a.expected_version} · ${esc(fmtTime(a.created_at))}
+              ${a.decision_note ? ' · ' + esc(a.decision_note) : ''}
+            </div>
+          </div>`;
+      }).join('');
+    }
+
+    function renderAuditList(items) {
+      $('#nav-badge-audit').textContent = String(items.length);
+      const box = $('#audit-list');
+      if (!items.length) {
+        box.innerHTML = '<div class="empty-guide">暂无审计日志。</div>';
+        return;
+      }
+      box.innerHTML = items.map(a => {
+        const ev = EVENT_CN[a.event] || a.event;
+        const role = ROLE_CN[a.role] || a.role;
+        const d = a.detail || {};
+        let desc = '';
+        if (d.service && d.tool_name) desc = fmtActionDetail(d.tool_name, d.tool_args || { service: d.service });
+        else if (d.reason) desc = d.reason;
+        else if (d.note) desc = d.note;
+        else if (d.scenario_id) desc = '剧本：' + d.scenario_id;
+        else if (d.idempotency_key) desc = '幂等键：' + d.idempotency_key;
+        else if (d.root_service) desc = '定位根因：' + svcLabel(d.root_service);
+        return `
+          <div class="record-card">
+            <div class="record-top">
+              <span class="record-title">${esc(ev)}</span>
+              <span class="sec-note">${esc(role)} · ${esc(fmtTime(a.created_at))}</span>
+            </div>
+            ${desc ? `<div class="record-sub">${esc(desc)}</div>` : ''}
+          </div>`;
+      }).join('');
+    }
+
+    async function handleDecide(decision) {
+      if (!state.approval) return;
+      const role = $('#role-select').value;
+      const out = await api(`/approvals/${encodeURIComponent(state.approval.id)}/decide`, {
+        method: 'POST',
+        body: { decision, actor_role: role, actor_name: role + '-user' },
       });
+      state.approval = out.approval;
+      state.incident = out.incident;
+      state.lastResult = out.result;
+      renderStage();
+      await refreshAll();
     }
-
-    async function loadIncident(incidentId) {
-      try {
-        const inc = await api(`/incidents/${encodeURIComponent(incidentId)}`);
-        state.currentIncident = inc;
-        const related = state.approvals.find(a => a.incident_id === incidentId);
-        state.currentApproval = related || null;
-        state.lastResult = inc.result && Object.keys(inc.result).length ? inc.result : null;
-        renderStage();
-        renderRight();
-      } catch (e) {
-        toast('加载故障单失败：' + e.message, true);
-      }
-    }
-
-    async function loadApproval(approvalId) {
-      try {
-        const apr = await api(`/approvals/${encodeURIComponent(approvalId)}`);
-        state.currentApproval = apr;
-        const inc = await api(`/incidents/${encodeURIComponent(apr.incident_id)}`);
-        state.currentIncident = inc;
-        state.lastResult = inc.result && Object.keys(inc.result).length ? inc.result : null;
-        renderStage();
-        renderRight();
-      } catch (e) {
-        toast('加载审批单失败：' + e.message, true);
-      }
-    }
-
-    // ---------- 刷新 ----------
 
     async function refreshAll() {
-      const [snap, audit, approvals, incidents, cfg] = await Promise.all([
-        api('/services'), api('/audit'), api('/approvals'), api('/incidents'), api('/config'),
+      const [snap, aprs, audit] = await Promise.all([
+        api('/services'), api('/approvals'), api('/audit'),
       ]);
-      state.audit = audit.items || [];
-      state.approvals = approvals.items || [];
-      state.incidents = incidents.items || [];
-      state.config = cfg || state.config;
       renderServices(snap);
-      renderConfig();
-      renderRight();
+      renderApprovalsList(aprs.items || []);
+      renderAuditList(audit.items || []);
     }
 
     async function boot() {
       const [rolesRes, scenRes] = await Promise.all([api('/roles'), api('/scenarios')]);
       state.roles = rolesRes.roles || {};
-      state.config = await api('/config');
       state.scenarios = scenRes.items || [];
+
       const sel = $('#scenario-select');
       sel.innerHTML = state.scenarios.map(s => `<option value="${esc(s.id)}">${esc(s.title)}</option>`).join('');
       const syncDesc = () => {
@@ -796,72 +1017,55 @@
       };
       sel.addEventListener('change', syncDesc);
       syncDesc();
-      $('#role-select').addEventListener('change', updateRbacPill);
-      updateRbacPill();
-      renderConfig();
 
-      document.querySelectorAll('#right-tabs button').forEach(btn => {
+      $('#role-select').addEventListener('change', updateRoleHint);
+      updateRoleHint();
+
+      // 侧栏视图切换
+      document.querySelectorAll('#nav .nav-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-          state.rightTab = btn.dataset.tab;
-          document.querySelectorAll('#right-tabs button').forEach(b => b.classList.toggle('active', b === btn));
-          renderRight();
+          const v = btn.dataset.view;
+          state.view = v;
+          document.querySelectorAll('#nav .nav-btn').forEach(b => b.classList.toggle('active', b === btn));
+          document.querySelectorAll('.view').forEach(sec => sec.classList.toggle('active', sec.id === 'view-' + v));
         });
       });
 
       $('#btn-run-scenario').addEventListener('click', async () => {
-        const sid = sel.value;
-        const cur = state.scenarios.find(s => s.id === sid);
+        const cur = state.scenarios.find(s => s.id === sel.value);
+        if (!cur) return;
         const role = $('#role-select').value;
-        try {
-          await api('/sandbox/inject', {method: 'POST', body: {scenario_id: sid}});
-          const res = await api('/incidents/start', {
-            method: 'POST',
-            body: {
-              alert_service: cur.alert_service,
-              alert_message: cur.alert_message,
-              actor_role: role,
-              actor_name: role + '-user',
-              scenario_id: sid,
-            },
-          });
-          state.currentIncident = res.incident;
-          state.currentApproval = res.pending_approval;
-          state.lastResult = res.incident.result && Object.keys(res.incident.result).length ? res.incident.result : null;
-          renderStage();
-          await refreshAll();
-          if (res.pending_approval) {
-            toast(`高危变更已挂起待审批：${res.pending_approval.tool_name} → ${res.pending_approval.service}（LangGraph interrupt）`);
-          } else {
-            toast('本轮排查未触发写操作：' + (res.incident.status === 'diagnosed_readonly' ? '仅输出只读诊断结论' : res.incident.status));
-          }
-        } catch (e) {
-          toast('启动应急 Agent 失败：' + e.message, true);
-        }
+        await api('/sandbox/inject', { method: 'POST', body: { scenario_id: cur.id } });
+        const res = await api('/incidents/start', {
+          method: 'POST',
+          body: {
+            alert_service: cur.alert_service,
+            alert_message: cur.alert_message,
+            actor_role: role,
+            actor_name: role + '-user',
+            scenario_id: cur.id,
+          },
+        });
+        state.incident = res.incident;
+        state.approval = res.pending_approval;
+        state.lastResult = res.incident.result || null;
+        renderStage();
+        await refreshAll();
       });
 
       $('#btn-reset').addEventListener('click', async () => {
-        try {
-          await api('/sandbox/reset', {method: 'POST'});
-          state.currentIncident = null;
-          state.currentApproval = null;
-          state.lastResult = null;
-          $('#agent-stage').innerHTML = '<div class="stage-empty">靶场已重置为健康状态，请选择新的故障剧本进行演练。</div>';
-          $('#incident-status-tag').textContent = '待命';
-          await refreshAll();
-          toast('靶场已重置：4 个微服务恢复到基线版本与健康水位');
-        } catch (e) {
-          toast('重置失败：' + e.message, true);
-        }
+        await api('/sandbox/reset', { method: 'POST' });
+        state.incident = null;
+        state.approval = null;
+        state.lastResult = null;
+        renderStage();
+        await refreshAll();
       });
 
       await refreshAll();
-      // 刷新页面后自动续接最近一次故障单，避免"左侧有故障、中间空白"的状态割裂
-      if (!state.currentIncident && state.incidents.length) {
-        await loadIncident(state.incidents[0].id);
-      }
     }
 
-    boot().catch(e => toast('初始化失败：' + e.message, true));
+    boot();
   </script>
 </body>
 </html>
