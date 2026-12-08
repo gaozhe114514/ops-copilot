@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Unit tests
+        run: python -m unittest discover -s tests -t . -v
+
+      - name: Reliability benchmark (141 checks)
+        run: python scripts/eval_ops.py
+
+      - name: API smoke
+        run: |
+          python -m uvicorn api.app:app --host 127.0.0.1 --port 8020 &
+          for i in $(seq 1 30); do
+            curl -sf http://127.0.0.1:8020/health && break
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:8020/config
+          curl -sf -X POST http://127.0.0.1:8020/sandbox/inject \
+            -H 'Content-Type: application/json' -d '{"scenario_id":"bad_release_slow_sql"}'
+          curl -sf -X POST http://127.0.0.1:8020/incidents/start \
+            -H 'Content-Type: application/json' \
+            -d '{"alert_service":"order-service","alert_message":"5xx","actor_role":"sre"}'

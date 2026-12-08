@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """值守（OpsCopilot）FastAPI 服务端。"""
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -10,14 +11,23 @@ from pydantic import BaseModel, Field
 
 from agent.graph import OpsAgentRuntime
 from core.audit import AuditStore
-from core.rbac import ROLE_PERMISSIONS, normalize_role, visible_tool_schemas
+from core.guard import approval_ttl_seconds
+from core.rbac import HIGH_RISK_WRITE_TOOLS, ROLE_PERMISSIONS, normalize_role, visible_tool_schemas
 from sandbox.scenarios import SCENARIOS, SCENARIO_BY_ID, inject_scenario
 from sandbox.state import SandboxCluster
 
 ROOT = Path(__file__).resolve().parents[1]
 DB_PATH = os.environ.get("OPS_DB_PATH", str(ROOT / "data" / "ops_copilot.db"))
 
-app = FastAPI(title="值守 · OpsCopilot", version="0.1.0")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    yield
+    # 关闭时释放 MCP 子进程，避免留下孤儿进程
+    runtime.toolkit.close()
+
+
+app = FastAPI(title="值守 · OpsCopilot", version="0.2.0", lifespan=lifespan)
 
 cluster = SandboxCluster()
 store = AuditStore(db_path=DB_PATH)
@@ -59,9 +69,24 @@ def health() -> Dict[str, Any]:
     return {
         "status": "ok",
         "name": "ops-copilot",
-        "version": "0.1.0",
+        "version": "0.2.0",
         "services": len(cluster.list_services()),
         "scenarios": len(SCENARIOS),
+        "approval_ttl_seconds": approval_ttl_seconds(),
+        "mcp": runtime.toolkit.mcp_status(),
+    }
+
+
+@app.get("/config")
+def get_config() -> Dict[str, Any]:
+    return {
+        "approval_ttl_seconds": approval_ttl_seconds(),
+        "write_tools": sorted(HIGH_RISK_WRITE_TOOLS),
+        "roles": {
+            role: {"label": cfg["label"], "can_approve": cfg["can_approve"]}
+            for role, cfg in ROLE_PERMISSIONS.items()
+        },
+        "mcp": runtime.toolkit.mcp_status(),
     }
 
 
@@ -129,13 +154,34 @@ def start_incident(req: StartIncidentRequest) -> Dict[str, Any]:
 
 
 @app.get("/incidents")
-def list_incidents() -> Dict[str, Any]:
-    return {"items": store.list_incidents(20)}
+def list_incidents(limit: int = 20) -> Dict[str, Any]:
+    expired = runtime.sweep_expired_approvals()
+    return {"items": store.list_incidents(max(1, min(limit, 100))), "expired": len(expired)}
+
+
+@app.get("/incidents/{incident_id}")
+def get_incident(incident_id: str) -> Dict[str, Any]:
+    inc = store.get_incident(incident_id)
+    if not inc:
+        raise HTTPException(status_code=404, detail=f"故障单不存在: {incident_id}")
+    return inc
 
 
 @app.get("/approvals")
-def list_approvals() -> Dict[str, Any]:
-    return {"items": store.list_approvals(20)}
+def list_approvals(status: str = "", limit: int = 20) -> Dict[str, Any]:
+    expired = runtime.sweep_expired_approvals()
+    return {
+        "items": store.list_approvals(max(1, min(limit, 100)), status=status),
+        "expired": len(expired),
+    }
+
+
+@app.get("/approvals/{approval_id}")
+def get_approval(approval_id: str) -> Dict[str, Any]:
+    apr = store.get_approval(approval_id)
+    if not apr:
+        raise HTTPException(status_code=404, detail=f"审批单不存在: {approval_id}")
+    return apr
 
 
 @app.post("/approvals/{approval_id}/decide")
@@ -151,8 +197,10 @@ def decide_approval(approval_id: str, req: DecideApprovalRequest) -> Dict[str, A
         )
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.get("/audit")
-def list_audit() -> Dict[str, Any]:
-    return {"items": store.list_audit_logs(40)}
+def list_audit(limit: int = 40) -> Dict[str, Any]:
+    return {"items": store.list_audit_logs(max(1, min(limit, 200)))}

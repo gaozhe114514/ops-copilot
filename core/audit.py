@@ -1,11 +1,29 @@
 # -*- coding: utf-8 -*-
-"""SQLite WAL 持久化存储：故障单、版本绑定审批单、幂等回执与不可变审计日志。"""
+"""SQLite WAL 持久化存储：故障单、版本绑定审批单、幂等回执与不可变审计日志。
+
+审批单生命周期（状态机）：
+
+    pending ──claim──► deciding ──执行成功──► executed
+       │                   ├──人工拒绝──────► rejected
+       │                   ├──RBAC 越权─────► rejected
+       │                   ├──ETag 漂移─────► expired_version
+       │                   ├──参数非法──────► failed
+       │                   └──恢复异常──────► pending（释放抢占，可重试）
+       ├──超过 TTL────────► expired_timeout
+       └──执行完成────────► executed（重复提交走幂等回执重放）
+
+`deciding` 是极短命的过渡态，仅用于把「读取 pending → 恢复图执行」变成一次原子抢占，
+避免人工误双击或并发请求导致同一次高危变更被执行两遍。
+"""
 import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 from threading import RLock
 from typing import Any, Dict, List, Optional
+
+# 审批单终态：进入终态后不再恢复图执行，只做回执重放。
+TERMINAL_APPROVAL_STATUSES = {"executed", "rejected", "expired_version", "expired_timeout", "failed"}
 
 
 def _now_iso() -> str:
@@ -23,6 +41,18 @@ class AuditStore:
         if db_path != ":memory:":
             self._conn.execute("PRAGMA journal_mode=WAL;")
         self._init_schema()
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """就地迁移历史库：为旧表补充审批有效期与诊断证据列，避免升级即丢数据。"""
+        with self._lock:
+            approval_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(approvals)")}
+            if "expires_at" not in approval_cols:
+                self._conn.execute("ALTER TABLE approvals ADD COLUMN expires_at TEXT")
+            incident_cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(incidents)")}
+            if "evidence_json" not in incident_cols:
+                self._conn.execute("ALTER TABLE incidents ADD COLUMN evidence_json TEXT")
+            self._conn.commit()
 
     def _init_schema(self) -> None:
         with self._lock:
@@ -42,6 +72,7 @@ class AuditStore:
                     proposed_args_json TEXT,
                     timeline_json TEXT,
                     result_json TEXT,
+                    evidence_json TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -59,6 +90,7 @@ class AuditStore:
                     decided_by TEXT,
                     decision_note TEXT,
                     receipt_json TEXT,
+                    expires_at TEXT,
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
@@ -95,8 +127,9 @@ class AuditStore:
                 INSERT INTO incidents (
                     id, thread_id, scenario_id, alert_service, alert_message,
                     actor_role, status, root_service, diagnosis, proposed_action,
-                    proposed_args_json, timeline_json, result_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    proposed_args_json, timeline_json, result_json, evidence_json,
+                    created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     status=excluded.status,
                     root_service=excluded.root_service,
@@ -105,6 +138,7 @@ class AuditStore:
                     proposed_args_json=excluded.proposed_args_json,
                     timeline_json=excluded.timeline_json,
                     result_json=excluded.result_json,
+                    evidence_json=excluded.evidence_json,
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -121,6 +155,7 @@ class AuditStore:
                     json.dumps(data.get("proposed_args") or {}, ensure_ascii=False),
                     json.dumps(data.get("timeline") or [], ensure_ascii=False),
                     json.dumps(data.get("result") or {}, ensure_ascii=False),
+                    json.dumps(data.get("evidence") or {}, ensure_ascii=False),
                     data.get("created_at") or now,
                     now,
                 ),
@@ -144,6 +179,7 @@ class AuditStore:
         d["proposed_args"] = json.loads(d.pop("proposed_args_json") or "{}")
         d["timeline"] = json.loads(d.pop("timeline_json") or "[]")
         d["result"] = json.loads(d.pop("result_json") or "{}")
+        d["evidence"] = json.loads(d.pop("evidence_json") or "{}")
         return d
 
     def create_approval(self, item: Dict[str, Any]) -> Dict[str, Any]:
@@ -154,8 +190,8 @@ class AuditStore:
                 INSERT INTO approvals (
                     id, incident_id, thread_id, service, tool_name, tool_args_json,
                     expected_version, idempotency_key, status, requested_by,
-                    decided_by, decision_note, receipt_json, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    decided_by, decision_note, receipt_json, expires_at, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     item["id"],
@@ -171,12 +207,54 @@ class AuditStore:
                     None,
                     "",
                     "{}",
+                    item.get("expires_at") or "",
                     now,
                     now,
                 ),
             )
             self._conn.commit()
             return self.get_approval(item["id"])  # type: ignore
+
+    def claim_approval(self, approval_id: str) -> bool:
+        """原子抢占 pending 审批单：并发请求/人工误双击时只有一方能抢到。
+
+        返回 True 表示本调用获得执行权；False 表示审批单已被他人抢占或已进入终态。
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                "UPDATE approvals SET status='deciding', updated_at=? WHERE id=? AND status='pending'",
+                (_now_iso(), approval_id),
+            )
+            self._conn.commit()
+            return cur.rowcount == 1
+
+    def release_approval_claim(self, approval_id: str, note: str = "") -> Optional[Dict[str, Any]]:
+        """释放抢占（恢复异常时回退到 pending，允许人工重新决策，绝不静默吞错）。"""
+        now = _now_iso()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE approvals SET status='pending', decision_note=?, updated_at=? WHERE id=? AND status='deciding'",
+                (note, now, approval_id),
+            )
+            self._conn.commit()
+            return self.get_approval(approval_id)
+
+    def expire_due_approvals(self, now: Optional[str] = None) -> List[Dict[str, Any]]:
+        """把所有已超过 TTL 的 pending 审批单批量置为 expired_timeout，返回过期清单。"""
+        now = now or _now_iso()
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT * FROM approvals WHERE status='pending' AND expires_at != '' AND expires_at <= ?",
+                (now,),
+            ).fetchall()
+            expired = [self._decode_approval(r) for r in rows]
+            if expired:
+                self._conn.executemany(
+                    "UPDATE approvals SET status='expired_timeout', decision_note=?, updated_at=? WHERE id=? AND status='pending'",
+                    [("审批单超过有效期自动失效，未执行任何变更", now, a["id"]) for a in expired],
+                )
+                self._conn.commit()
+            return expired
 
     def update_approval(
         self,
@@ -226,11 +304,17 @@ class AuditStore:
             ).fetchone()
             return self._decode_approval(row) if row else None
 
-    def list_approvals(self, limit: int = 30) -> List[Dict[str, Any]]:
+    def list_approvals(self, limit: int = 30, status: str = "") -> List[Dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute(
-                "SELECT * FROM approvals ORDER BY created_at DESC LIMIT ?", (limit,)
-            ).fetchall()
+            if status:
+                rows = self._conn.execute(
+                    "SELECT * FROM approvals WHERE status=? ORDER BY created_at DESC LIMIT ?",
+                    (status, limit),
+                ).fetchall()
+            else:
+                rows = self._conn.execute(
+                    "SELECT * FROM approvals ORDER BY created_at DESC LIMIT ?", (limit,)
+                ).fetchall()
             return [self._decode_approval(r) for r in rows]
 
     def _decode_approval(self, row: sqlite3.Row) -> Dict[str, Any]:

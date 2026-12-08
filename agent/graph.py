@@ -3,16 +3,31 @@
 import hashlib
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, TypedDict
 
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
-from core.audit import AuditStore
+from core.audit import TERMINAL_APPROVAL_STATUSES, AuditStore
+from core.guard import (
+    ArgValidationError,
+    approval_ttl_seconds,
+    merge_edited_args,
+    validate_write_args,
+)
 from core.rbac import can_approve, can_execute_tool, normalize_role, visible_tool_schemas
 from sandbox.state import SandboxCluster
 from .tools import OpsToolkit
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _expires_at(ttl_seconds: int) -> str:
+    return (datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class OpsState(TypedDict, total=False):
@@ -32,6 +47,7 @@ class OpsState(TypedDict, total=False):
     approval_id: str
     expected_version: int
     idempotency_key: str
+    approval_expires_at: str
     decision: Dict[str, Any]
     status: str  # diagnosed_readonly / waiting_approval / executed / rejected / blocked_version_conflict / blocked_rbac
     result: Dict[str, Any]
@@ -259,12 +275,15 @@ class OpsAgentRuntime:
             approval_id = existing["id"]
             expected_ver = int(existing["expected_version"])
             idem_key = existing["idempotency_key"]
+            expires_at = str(existing.get("expires_at") or "")
         else:
             svc = self.cluster.get_service(target_svc)
             expected_ver = int(svc.config_version) if svc else 1
             approval_id = "apr-" + uuid.uuid4().hex[:8]
             raw_key = f"{state['incident_id']}:{state['proposed_action']}:{target_svc}:{expected_ver}"
             idem_key = "idem-" + hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:16]
+            ttl = approval_ttl_seconds()
+            expires_at = _expires_at(ttl)
             self.store.create_approval({
                 "id": approval_id,
                 "incident_id": state["incident_id"],
@@ -276,6 +295,7 @@ class OpsAgentRuntime:
                 "idempotency_key": idem_key,
                 "status": "pending",
                 "requested_by": state.get("actor_name", "ops-copilot"),
+                "expires_at": expires_at,
             })
             self.store.append_audit(
                 actor=state.get("actor_name", "ops-copilot"),
@@ -287,6 +307,8 @@ class OpsAgentRuntime:
                     "tool_args": state.get("proposed_args") or {},
                     "expected_version": expected_ver,
                     "idempotency_key": idem_key,
+                    "expires_at": expires_at,
+                    "ttl_seconds": ttl,
                 },
                 incident_id=state["incident_id"],
                 approval_id=approval_id,
@@ -300,6 +322,7 @@ class OpsAgentRuntime:
             "tool_args": state.get("proposed_args") or {},
             "expected_version": expected_ver,
             "idempotency_key": idem_key,
+            "expires_at": expires_at,
             "diagnosis": state.get("diagnosis", ""),
         })
         tl = _step(
@@ -311,6 +334,7 @@ class OpsAgentRuntime:
             "approval_id": approval_id,
             "expected_version": expected_ver,
             "idempotency_key": idem_key,
+            "approval_expires_at": expires_at,
             "decision": decision,
             "timeline": tl,
         }
@@ -325,13 +349,22 @@ class OpsAgentRuntime:
         idem_key = state["idempotency_key"]
         expected_ver = int(state["expected_version"])
         tool_name = state["proposed_action"]
-        tool_args = dict(decision.get("edited_args") or state.get("proposed_args") or {})
+        approval = self.store.get_approval(approval_id) or {}
+        locked_service = str(approval.get("service") or "") or None
+        tool_args = merge_edited_args(
+            tool_name,
+            state.get("proposed_args") or {},
+            decision.get("edited_args"),
+        )
         target_svc = str(tool_args.get("service") or state["root_service"])
 
         # 1. 人工拒绝
         if action != "approve":
             note = str(decision.get("note") or "人工拒绝执行高危变更")
-            self.store.update_approval(approval_id, "rejected", decided_by=actor_name, decision_note=note)
+            self.store.update_approval(
+                approval_id, "rejected", decided_by=actor_name, decision_note=note,
+                receipt={"ok": False, "code": "rejected", "message": note},
+            )
             self.store.append_audit(
                 actor=actor_name, role=actor_role, event="approval_rejected",
                 detail={"note": note, "tool_name": tool_name},
@@ -346,7 +379,10 @@ class OpsAgentRuntime:
         # 2. 执行层二次 RBAC 鉴权
         if not can_approve(actor_role) or not can_execute_tool(actor_role, tool_name):
             msg = f"越权拦截：角色 {actor_role} 无权批准或执行 {tool_name}"
-            self.store.update_approval(approval_id, "rejected", decided_by=actor_name, decision_note=msg)
+            self.store.update_approval(
+                approval_id, "rejected", decided_by=actor_name, decision_note=msg,
+                receipt={"ok": False, "code": "rbac_denied", "message": msg},
+            )
             self.store.append_audit(
                 actor=actor_name, role=actor_role, event="rbac_approval_blocked",
                 detail={"tool_name": tool_name, "reason": msg},
@@ -358,7 +394,35 @@ class OpsAgentRuntime:
                 "timeline": _step(state.get("timeline") or [], "execute_action", msg),
             }
 
-        # 3. 幂等键防重校验
+        # 3. 参数闸门（第二层防线）：即便审批阶段已校验，图节点仍按锁定服务重新校验，
+        #    防止绕过 runtime 直接恢复图或伪造 decision 时把变更偷换到其他服务/非法版本。
+        try:
+            tool_args = validate_write_args(tool_name, tool_args, self.cluster, locked_service=locked_service)
+            target_svc = tool_args["service"]
+        except ArgValidationError as e:
+            msg = f"写操作参数被拒绝：{e}"
+            receipt = {
+                "ok": False,
+                "code": e.code,
+                "message": msg,
+                "field": e.field,
+                "expected_version": expected_ver,
+            }
+            self.store.update_approval(
+                approval_id, "failed", decided_by=actor_name, decision_note=msg, receipt=receipt,
+            )
+            self.store.append_audit(
+                actor=actor_name, role=actor_role, event="write_args_rejected",
+                detail={"tool_name": tool_name, "tool_args": tool_args, "field": e.field, "reason": msg},
+                incident_id=state["incident_id"], approval_id=approval_id,
+            )
+            return {
+                "status": "blocked_invalid_args",
+                "result": receipt,
+                "timeline": _step(state.get("timeline") or [], "execute_action", msg),
+            }
+
+        # 4. 幂等键防重校验
         cached = self.store.get_idempotent_receipt(idem_key)
         if cached is not None:
             replay = dict(cached)
@@ -374,7 +438,7 @@ class OpsAgentRuntime:
                 "timeline": _step(state.get("timeline") or [], "execute_action", "命中幂等键，直接返回首次执行回执（零重复变更）"),
             }
 
-        # 4. ETag 版本绑定校验（防审批等待期间配置已漂移）
+        # 5. ETag 版本绑定校验（防审批等待期间配置已漂移）
         live_svc = self.cluster.get_service(target_svc)
         live_ver = int(live_svc.config_version) if live_svc else -1
         if live_ver != expected_ver:
@@ -394,8 +458,25 @@ class OpsAgentRuntime:
                 "timeline": _step(state.get("timeline") or [], "execute_action", msg),
             }
 
-        # 5. 执行受控写操作 + 自动复检监控指标
-        exec_res = self.toolkit.execute_write(tool_name, tool_args)
+        # 6. 执行受控写操作 + 自动复检监控指标
+        try:
+            exec_res = self.toolkit.execute_write(tool_name, tool_args)
+        except (ValueError, KeyError, TypeError) as e:
+            msg = f"写操作执行失败：{type(e).__name__}: {e}"
+            receipt = {"ok": False, "code": "write_failed", "message": msg, "expected_version": expected_ver}
+            self.store.update_approval(
+                approval_id, "failed", decided_by=actor_name, decision_note=msg, receipt=receipt,
+            )
+            self.store.append_audit(
+                actor=actor_name, role=actor_role, event="write_action_failed",
+                detail={"tool_name": tool_name, "tool_args": tool_args, "error": msg},
+                incident_id=state["incident_id"], approval_id=approval_id,
+            )
+            return {
+                "status": "failed",
+                "result": receipt,
+                "timeline": _step(state.get("timeline") or [], "execute_action", msg),
+            }
         post_check = self.toolkit.get_metrics(target_svc)
         receipt = {
             "ok": True,
@@ -484,6 +565,7 @@ class OpsAgentRuntime:
             "proposed_args": out.get("proposed_args") or {},
             "timeline": out.get("timeline") or [],
             "result": out.get("result") or {},
+            "evidence": out.get("evidence") or {},
         }
         self.store.upsert_incident(record)
         return {
@@ -491,6 +573,96 @@ class OpsAgentRuntime:
             "pending_approval": pending_approval,
             "visible_tools": out.get("visible_tools") or [],
         }
+
+    def _decision_result(
+        self, approval_id: str, incident_id: str, result: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        return {
+            "approval": self.store.get_approval(approval_id),
+            "incident": self.store.get_incident(incident_id),
+            "result": result,
+        }
+
+    def _replay_executed(self, apr: Dict[str, Any], actor_role: str, actor_name: str) -> Optional[Dict[str, Any]]:
+        cached = self.store.get_idempotent_receipt(apr["idempotency_key"])
+        if cached is None:
+            return None
+        replay = dict(cached)
+        replay["idempotent_replay"] = True
+        self.store.append_audit(
+            actor=actor_name, role=normalize_role(actor_role), event="idempotent_replay",
+            detail={"idempotency_key": apr["idempotency_key"], "approval_id": apr["id"]},
+            incident_id=apr["incident_id"], approval_id=apr["id"],
+        )
+        return self._decision_result(apr["id"], apr["incident_id"], replay)
+
+    def _graph_thread_alive(self, thread_id: str) -> bool:
+        """判断该 thread 是否仍停在可恢复的挂起点。
+
+        MemorySaver 只存在于进程内存：服务重启后 SQLite 里的 pending 审批单仍在，
+        但图执行状态已丢失，此时恢复只会抛 KeyError。必须先探测再决策，避免留下永远点不动的审批单。
+        """
+        try:
+            snapshot = self.graph.get_state({"configurable": {"thread_id": thread_id}})
+        except Exception:
+            return False
+        return bool(snapshot.next)
+
+    def _abandon_approval(
+        self,
+        apr: Dict[str, Any],
+        reason: str,
+        actor: str = "ops-copilot",
+        role: str = "system",
+    ) -> Dict[str, Any]:
+        """作废无法恢复的审批单：显式标记 + 审计 + 同步故障单，绝不静默悬挂。"""
+        receipt = {"ok": False, "code": "graph_state_lost", "message": reason}
+        self.store.update_approval(
+            apr["id"], "failed", decided_by=actor, decision_note=reason, receipt=receipt,
+        )
+        self.store.append_audit(
+            actor=actor, role=role, event="approval_abandoned",
+            detail={"reason": reason, "thread_id": apr["thread_id"], "idempotency_key": apr["idempotency_key"]},
+            incident_id=apr["incident_id"], approval_id=apr["id"],
+        )
+        inc = self.store.get_incident(apr["incident_id"])
+        if inc and inc["status"] in ("waiting_approval", "pending"):
+            inc["status"] = "graph_state_lost"
+            inc["result"] = receipt
+            self.store.upsert_incident(inc)
+        return receipt
+
+    def sweep_expired_approvals(self) -> List[Dict[str, Any]]:
+        """惰性扫描：把超过 TTL 的待审批单置为 expired_timeout，并作废图状态已丢失的孤儿审批单。"""
+        expired = self.store.expire_due_approvals()
+        for apr in expired:
+            self.store.append_audit(
+                actor="ops-copilot", role="system", event="approval_expired",
+                detail={
+                    "service": apr["service"],
+                    "tool_name": apr["tool_name"],
+                    "expires_at": apr.get("expires_at"),
+                    "idempotency_key": apr["idempotency_key"],
+                },
+                incident_id=apr["incident_id"], approval_id=apr["id"],
+            )
+            inc = self.store.get_incident(apr["incident_id"])
+            if inc and inc["status"] == "waiting_approval":
+                inc["status"] = "expired_timeout"
+                inc["result"] = {
+                    "ok": False,
+                    "code": "approval_expired",
+                    "message": f"审批单 {apr['id']} 超过有效期未决策，已自动作废，未执行任何变更",
+                }
+                self.store.upsert_incident(inc)
+
+        for apr in self.store.list_approvals(200, status="pending"):
+            if not self._graph_thread_alive(apr["thread_id"]):
+                self._abandon_approval(
+                    apr,
+                    "服务重启导致 LangGraph 检查点丢失，该审批单已无法恢复执行，已自动作废；请重新发起故障应急",
+                )
+        return expired
 
     def decide_approval(
         self,
@@ -505,42 +677,153 @@ class OpsAgentRuntime:
         if not apr:
             raise KeyError(f"审批单不存在: {approval_id}")
 
-        # 若已执行过，直接走幂等回执重放（不重复触发图变更）
+        decision = (decision or "").strip().lower()
+        role = normalize_role(actor_role)
+        if decision not in ("approve", "reject"):
+            return self._decision_result(approval_id, apr["incident_id"], {
+                "ok": False,
+                "code": "invalid_decision",
+                "message": f"未知决策动作: {decision}（仅支持 approve / reject）",
+            })
+
+        # 1) 已执行：幂等回执重放，绝不再触发一次图变更
         if apr["status"] == "executed":
-            cached = self.store.get_idempotent_receipt(apr["idempotency_key"])
-            if cached is not None:
-                replay = dict(cached)
-                replay["idempotent_replay"] = True
+            replay = self._replay_executed(apr, actor_role, actor_name)
+            if replay is not None:
+                return replay
+            return self._decision_result(approval_id, apr["incident_id"], {
+                "ok": True,
+                "code": "already_executed",
+                "message": "审批单已执行，且已存在幂等回执",
+                "idempotent_replay": True,
+            })
+
+        # 2) 其余终态（拒绝 / 过期 / 失败）：只回放原结论，不恢复图执行
+        if apr["status"] in TERMINAL_APPROVAL_STATUSES:
+            stored = dict(apr.get("receipt") or {})
+            stored["terminal"] = True
+            stored.setdefault("ok", False)
+            stored.setdefault("code", apr["status"])
+            stored.setdefault("message", apr.get("decision_note") or f"审批单已处于终态 {apr['status']}")
+            self.store.append_audit(
+                actor=actor_name, role=role, event="terminal_decision_replay",
+                detail={"approval_status": apr["status"], "requested_decision": decision},
+                incident_id=apr["incident_id"], approval_id=approval_id,
+            )
+            return self._decision_result(approval_id, apr["incident_id"], stored)
+
+        # 3) 另一请求正在决策：拒绝并发写入，避免同一变更被执行两遍
+        if apr["status"] == "deciding":
+            return self._decision_result(approval_id, apr["incident_id"], {
+                "ok": False,
+                "code": "approval_in_progress",
+                "message": "该审批单正在被另一位值班人员决策，请稍后刷新再试",
+            })
+
+        # 4) 审批单 TTL 校验：过期审批不得再执行（防陈旧审批被翻出来点批准）
+        #    时间戳精确到秒，因此按 `<=` 判定，宁可让边界秒提前失效（fail-closed）。
+        expires_at = str(apr.get("expires_at") or "")
+        if expires_at and expires_at <= _now_iso():
+            msg = f"审批单已超过有效期（{expires_at}），已自动作废，未执行任何变更"
+            self.store.update_approval(
+                approval_id, "expired_timeout", decided_by=actor_name,
+                decision_note=msg, receipt={"ok": False, "code": "approval_expired", "message": msg},
+            )
+            self.store.append_audit(
+                actor=actor_name, role=role, event="approval_expired",
+                detail={"expires_at": expires_at, "requested_decision": decision},
+                incident_id=apr["incident_id"], approval_id=approval_id,
+            )
+            inc = self.store.get_incident(apr["incident_id"])
+            if inc:
+                inc["status"] = "expired_timeout"
+                inc["result"] = {"ok": False, "code": "approval_expired", "message": msg}
+                self.store.upsert_incident(inc)
+            return self._decision_result(approval_id, apr["incident_id"], {
+                "ok": False, "code": "approval_expired", "message": msg,
+            })
+
+        # 4.5) 图状态存活校验：服务重启后 MemorySaver 丢失，审批单必须显式作废而不是让值班员反复点不动
+        if not self._graph_thread_alive(apr["thread_id"]):
+            receipt = self._abandon_approval(
+                apr,
+                "服务重启导致 LangGraph 检查点丢失，该审批单已无法恢复执行，已自动作废；请重新发起故障应急",
+                actor=actor_name, role=role,
+            )
+            return self._decision_result(approval_id, apr["incident_id"], receipt)
+
+        # 5) 参数闸门（第一层防线）：批准前先校验人工编辑后的参数。
+        #    校验失败只拦这一次决策，审批单保持 pending，人工可改正后重试。
+        resume_args: Dict[str, Any] = dict(apr.get("tool_args") or {})
+        if decision == "approve":
+            try:
+                merged = merge_edited_args(apr["tool_name"], apr.get("tool_args") or {}, edited_args)
+                resume_args = validate_write_args(
+                    apr["tool_name"], merged, self.cluster, locked_service=apr["service"]
+                )
+            except ArgValidationError as e:
                 self.store.append_audit(
-                    actor=actor_name, role=normalize_role(actor_role), event="idempotent_replay",
-                    detail={"idempotency_key": apr["idempotency_key"], "approval_id": approval_id},
+                    actor=actor_name, role=role, event="write_args_rejected",
+                    detail={
+                        "tool_name": apr["tool_name"],
+                        "locked_service": apr["service"],
+                        "edited_args": edited_args or {},
+                        "field": e.field,
+                        "reason": str(e),
+                        "stage": "pre_decision",
+                    },
                     incident_id=apr["incident_id"], approval_id=approval_id,
                 )
-                return {
-                    "approval": self.store.get_approval(approval_id),
-                    "incident": self.store.get_incident(apr["incident_id"]),
-                    "result": replay,
-                }
+                return self._decision_result(approval_id, apr["incident_id"], {
+                    "ok": False,
+                    "code": e.code,
+                    "message": str(e),
+                    "field": e.field,
+                    "retryable": True,
+                })
 
+        # 6) 原子抢占 pending 审批单：并发双击只会有一方进入执行
+        if not self.store.claim_approval(approval_id):
+            latest = self.store.get_approval(approval_id) or {}
+            if latest.get("status") == "executed":
+                replay = self._replay_executed(latest, actor_role, actor_name)
+                if replay is not None:
+                    return replay
+            return self._decision_result(approval_id, apr["incident_id"], {
+                "ok": False,
+                "code": "approval_in_progress",
+                "message": f"审批单当前状态为 {latest.get('status')}，本次决策未执行",
+            })
+
+        # 7) 恢复 LangGraph 图执行
         cfg = {"configurable": {"thread_id": apr["thread_id"]}}
-        out = self.graph.invoke(
-            Command(resume={
-                "decision": decision,
-                "actor_role": normalize_role(actor_role),
-                "actor_name": actor_name,
-                "note": note,
-                "edited_args": edited_args,
-            }),
-            config=cfg,
-        )
+        try:
+            out = self.graph.invoke(
+                Command(resume={
+                    "decision": decision,
+                    "actor_role": role,
+                    "actor_name": actor_name,
+                    "note": note,
+                    "edited_args": resume_args if decision == "approve" else None,
+                }),
+                config=cfg,
+            )
+        except Exception as e:  # 图恢复异常必须显式暴露并回退状态，绝不静默吞掉
+            msg = f"图恢复执行异常：{type(e).__name__}: {e}"
+            self.store.release_approval_claim(approval_id, note=msg)
+            self.store.append_audit(
+                actor=actor_name, role=role, event="approval_resume_failed",
+                detail={"error": msg, "requested_decision": decision},
+                incident_id=apr["incident_id"], approval_id=approval_id,
+            )
+            return self._decision_result(approval_id, apr["incident_id"], {
+                "ok": False, "code": "resume_failed", "message": msg, "retryable": True,
+            })
+
         inc = self.store.get_incident(apr["incident_id"])
         if inc:
             inc["status"] = str(out.get("status") or inc["status"])
             inc["timeline"] = out.get("timeline") or inc["timeline"]
             inc["result"] = out.get("result") or {}
             self.store.upsert_incident(inc)
-        return {
-            "approval": self.store.get_approval(approval_id),
-            "incident": self.store.get_incident(apr["incident_id"]),
-            "result": out.get("result") or {},
-        }
+        return self._decision_result(approval_id, apr["incident_id"], out.get("result") or {})
