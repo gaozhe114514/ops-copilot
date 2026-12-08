@@ -148,8 +148,9 @@ class _HttpTransport:
         headers = dict(self._headers)
         if self._session_id:
             headers["mcp-session-id"] = self._session_id
+        remain = max(1.0, deadline - time.monotonic())
         try:
-            resp = self._client.post(self._url, json=payload, headers=headers)
+            resp = self._client.post(self._url, json=payload, headers=headers, timeout=remain)
         except Exception as e:
             raise MCPError(f"HTTP 请求失败: {e}") from e
         sid = resp.headers.get("mcp-session-id")
@@ -204,7 +205,8 @@ class MCPClient:
         """按环境变量构造客户端；未配置返回 None（调用方回退内置规范）。"""
         url = (os.environ.get("YANJU_MCP_URL") or "").strip()
         if url:
-            return cls.http(url)
+            token = (os.environ.get("YANJU_MCP_TOKEN") or "").strip()
+            return cls.http(url, token=token)
         cmd = (os.environ.get("YANJU_MCP_CMD") or "").strip()
         demo = (os.environ.get("OPS_MCP_DEMO") or "").strip().lower() in ("1", "true", "yes")
         if not cmd and demo:
@@ -218,8 +220,14 @@ class MCPClient:
         return cls.stdio(argv, cwd=str(repo_root) if repo_root else None)
 
     @classmethod
-    def http(cls, url: str) -> "MCPClient":
-        return cls(_HttpTransport(url), label=f"http:{url}")
+    def http(cls, url: str, token: str = "") -> "MCPClient":
+        headers: Dict[str, str] = {}
+        t = (token or "").strip()
+        if t:
+            headers["Authorization"] = f"Bearer {t}"
+            headers["X-Access-Token"] = t
+            headers["X-API-Key"] = t
+        return cls(_HttpTransport(url, headers=headers), label=f"http:{url}")
 
     @classmethod
     def stdio(cls, argv: List[str], cwd: Optional[str] = None) -> "MCPClient":

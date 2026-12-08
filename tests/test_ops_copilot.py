@@ -2,6 +2,7 @@
 """值守（OpsCopilot）全链路单元测试。"""
 import os
 import sys
+import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -27,6 +28,7 @@ class TestOpsCopilot(unittest.TestCase):
         self.rt = OpsAgentRuntime(self.cluster, self.store)
 
     def tearDown(self) -> None:
+        self.rt.close()
         self.store.close()
 
     def test_rbac_tool_schema_isolation(self) -> None:
@@ -139,6 +141,7 @@ class TestApprovalLifecycleGuards(unittest.TestCase):
         self.rt = OpsAgentRuntime(self.cluster, self.store)
 
     def tearDown(self) -> None:
+        self.rt.close()
         self.store.close()
 
     def _pending(self, scenario_id: str = "bad_release_slow_sql", actor_role: str = "sre"):
@@ -253,10 +256,40 @@ class TestApprovalLifecycleGuards(unittest.TestCase):
         self.assertEqual(self.cluster.get_service("gateway-api").config_version, ver_before + 1)
         self.assertEqual(self.store.get_approval(apr["id"])["status"], "executed")
 
+    def test_approval_survives_restart_with_sqlite_checkpointer(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "restart_persist.db")
+            cluster = SandboxCluster()
+            store1 = AuditStore(db_path=db_path)
+            rt1 = OpsAgentRuntime(cluster, store1)
+            sc = SCENARIO_BY_ID["bad_release_slow_sql"]
+            inject_scenario(cluster, sc["id"])
+            res = rt1.start_incident(sc["alert_service"], sc["alert_message"], actor_role="sre")
+            apr = res["pending_approval"]
+            self.assertIsNotNone(apr)
+            rt1.close()
+            store1.close()
+
+            # 模拟进程完全重启：用全新 AuditStore + 全新 OpsAgentRuntime 连接同一 SQLite 文件
+            store2 = AuditStore(db_path=db_path)
+            rt2 = OpsAgentRuntime(cluster, store2)
+            try:
+                self.assertTrue(rt2.checkpointer_info()["persistent"])
+                dec = rt2.decide_approval(apr["id"], "approve", actor_role="sre")
+                self.assertTrue(dec["result"]["ok"])
+                self.assertEqual(dec["approval"]["status"], "executed")
+                self.assertEqual(cluster.get_service("order-service").current_version, "v2.4.0")
+                self.assertEqual(cluster.get_service("order-service").status, "healthy")
+            finally:
+                rt2.close()
+                store2.close()
+
     def test_approval_orphaned_after_restart_is_abandoned(self) -> None:
+        from langgraph.checkpoint.memory import MemorySaver
+
         apr = self._pending()
-        # 新 runtime 模拟服务重启：共享同一 SQLite，但 MemorySaver 检查点是全新的
-        restarted = OpsAgentRuntime(self.cluster, self.store)
+        # 显式使用全新的空 MemorySaver 模拟检查点丢失/损坏场景，安全兜底仍应作废孤儿审批单
+        restarted = OpsAgentRuntime(self.cluster, self.store, checkpointer=MemorySaver())
         dec = restarted.decide_approval(apr["id"], "approve", actor_role="sre")
         self.assertEqual(dec["result"]["code"], "graph_state_lost")
         self.assertEqual(dec["approval"]["status"], "failed")
@@ -267,6 +300,18 @@ class TestApprovalLifecycleGuards(unittest.TestCase):
         again = restarted.decide_approval(apr["id"], "approve", actor_role="sre")
         self.assertTrue(again["result"].get("terminal"))
         self.assertEqual(again["approval"]["status"], "failed")
+
+    def test_pre_and_post_verification_metrics_recorded(self) -> None:
+        apr = self._pending()
+        dec = self.rt.decide_approval(apr["id"], "approve", actor_role="sre")
+        res = dec["result"]
+        self.assertTrue(res["ok"])
+        self.assertIn("pre_verification", res)
+        self.assertIn("post_verification", res)
+        self.assertEqual(res["pre_verification"]["status"], "critical")
+        self.assertEqual(res["post_verification"]["status"], "healthy")
+        self.assertGreater(res["pre_verification"]["error_rate_pct"], res["post_verification"]["error_rate_pct"])
+        self.assertGreater(res["pre_verification"]["p99_ms"], res["post_verification"]["p99_ms"])
 
     def test_incident_evidence_persists_runbook_and_logs(self) -> None:
         sc = SCENARIO_BY_ID["bad_release_slow_sql"]
@@ -357,6 +402,109 @@ class TestYanjuMCPBridge(unittest.TestCase):
         rb = self.toolkit.query_runbook("restart")
         self.assertEqual(rb["source"], "builtin-runbook")
         self.assertFalse(self.toolkit.mcp_status()["configured"])
+
+    def test_runtime_mcp_connect_demo_and_disconnect(self) -> None:
+        self.toolkit = OpsToolkit(SandboxCluster())
+        res = self.toolkit.configure_mcp("demo")
+        self.assertTrue(res["ok"])
+        self.assertIn("search_kb", res["tools"])
+        self.assertTrue(self.toolkit.mcp_status()["connected"])
+
+        rb = self.toolkit.query_runbook("order-service 回滚")
+        self.assertEqual(rb["source"], "yanju-mcp")
+
+        bad = self.toolkit.configure_mcp("http", "not-a-url")
+        self.assertFalse(bad["ok"])
+        self.assertFalse(self.toolkit.mcp_status()["connected"])
+
+        off = self.toolkit.configure_mcp("off")
+        self.assertTrue(off["ok"])
+        self.assertFalse(self.toolkit.mcp_status()["connected"])
+        rb2 = self.toolkit.query_runbook("order-service 回滚")
+        self.assertEqual(rb2["source"], "builtin-runbook")
+
+
+class TestDualModeLLMPlanner(unittest.TestCase):
+    """双模式规划器：LLM 正常规划、RBAC 约束与异常自动降级规则引擎。"""
+
+    def setUp(self) -> None:
+        self._env_backup = {
+            k: os.environ.get(k) for k in ("OPS_LLM_API_KEY", "OPS_LLM_MODE", "OPS_LLM_MODEL")
+        }
+        os.environ["OPS_LLM_API_KEY"] = "test-key"
+        os.environ["OPS_LLM_MODE"] = "llm"
+        os.environ["OPS_LLM_MODEL"] = "mock-llm-v1"
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db_path = str(Path(self.tmp.name) / "llm_test.db")
+        self.cluster = SandboxCluster()
+        self.store = AuditStore(db_path=self.db_path)
+
+    def tearDown(self) -> None:
+        self.store.close()
+        self.tmp.cleanup()
+        for k, v in self._env_backup.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_llm_plan_executes_through_hitl_guardrails(self) -> None:
+        def fake_llm(*_args) -> str:
+            return (
+                '{"root_service":"order-service",'
+                '"diagnosis":"LLM 分析：慢 SQL 由 v2.4.1 引入，建议审批回滚至 v2.4.0",'
+                '"proposed_action":"rollback_release",'
+                '"proposed_args":{"service":"order-service","target_version":"v2.4.0"}}'
+            )
+
+        rt = OpsAgentRuntime(self.cluster, self.store, llm_caller=fake_llm)
+        try:
+            sc = SCENARIO_BY_ID["bad_release_slow_sql"]
+            inject_scenario(self.cluster, sc["id"])
+            res = rt.start_incident(sc["alert_service"], sc["alert_message"], actor_role="sre")
+            self.assertEqual(res["incident"]["evidence"]["planner"]["source"], "llm:mock-llm-v1")
+            apr = res["pending_approval"]
+            self.assertIsNotNone(apr)
+            dec = rt.decide_approval(apr["id"], "approve", actor_role="sre")
+            self.assertTrue(dec["result"]["ok"])
+            self.assertEqual(self.cluster.get_service("order-service").current_version, "v2.4.0")
+        finally:
+            rt.close()
+
+    def test_llm_write_proposal_still_blocked_for_intern_rbac(self) -> None:
+        def fake_llm(*_args) -> str:
+            return (
+                '{"root_service":"order-service",'
+                '"diagnosis":"建议回滚",'
+                '"proposed_action":"rollback_release",'
+                '"proposed_args":{"service":"order-service","target_version":"v2.4.0"}}'
+            )
+
+        rt = OpsAgentRuntime(self.cluster, self.store, llm_caller=fake_llm)
+        try:
+            sc = SCENARIO_BY_ID["bad_release_slow_sql"]
+            inject_scenario(self.cluster, sc["id"])
+            res = rt.start_incident(sc["alert_service"], sc["alert_message"], actor_role="intern")
+            self.assertIsNone(res["pending_approval"])
+            self.assertEqual(res["incident"]["status"], "diagnosed_readonly")
+        finally:
+            rt.close()
+
+    def test_llm_error_or_bad_json_falls_back_to_rule_engine(self) -> None:
+        def broken_llm(*_args) -> str:
+            raise TimeoutError("simulated llm timeout")
+
+        rt = OpsAgentRuntime(self.cluster, self.store, llm_caller=broken_llm)
+        try:
+            sc = SCENARIO_BY_ID["bad_release_slow_sql"]
+            inject_scenario(self.cluster, sc["id"])
+            res = rt.start_incident(sc["alert_service"], sc["alert_message"], actor_role="sre")
+            self.assertEqual(res["incident"]["evidence"]["planner"]["source"], "rule_fallback")
+            self.assertIn("TimeoutError", res["incident"]["evidence"]["planner"]["fallback_reason"])
+            self.assertIsNotNone(res["pending_approval"])
+            self.assertEqual(res["pending_approval"]["tool_name"], "rollback_release")
+        finally:
+            rt.close()
 
 
 if __name__ == "__main__":

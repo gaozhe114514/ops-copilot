@@ -6,17 +6,20 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, TypedDict
 
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, interrupt
 
 from core.audit import TERMINAL_APPROVAL_STATUSES, AuditStore
+from core.checkpoint import SQLiteCheckpointer
 from core.guard import (
     ArgValidationError,
     approval_ttl_seconds,
     merge_edited_args,
     validate_write_args,
 )
+from core.planner import deterministic_plan as _deterministic_plan
+from core.planner import plan_incident, planner_status
 from core.rbac import can_approve, can_execute_tool, normalize_role, visible_tool_schemas
 from sandbox.state import SandboxCluster
 from .tools import OpsToolkit
@@ -58,99 +61,39 @@ def _step(timeline: List[Dict[str, Any]], node: str, summary: str, ms: int = 0) 
     return list(timeline or []) + [{"node": node, "summary": summary, "ms": ms}]
 
 
-def _deterministic_plan(alert_service: str, evidence: Dict[str, Any]) -> Dict[str, Any]:
-    """确定性根因定位与变更决策器（无 API Key 也可 100% 离线精准定位跨服务级联故障）。"""
-    services_metrics: Dict[str, Dict[str, Any]] = evidence.get("metrics") or {}
-    services_logs: Dict[str, List[Dict[str, Any]]] = evidence.get("logs") or {}
-    services_deploys: Dict[str, List[Dict[str, Any]]] = evidence.get("deployments") or {}
-
-    # 1. 识别真正异常的根因服务：若下游依赖本身 critical，优先归因下游根因（防级联误杀网关）
-    candidates = [alert_service] + [
-        s for s in services_metrics.keys() if s != alert_service
-    ]
-    critical_downstreams = [
-        s for s in candidates
-        if s != alert_service and services_metrics.get(s, {}).get("status") == "critical"
-    ]
-    root = critical_downstreams[0] if critical_downstreams else alert_service
-    m = services_metrics.get(root) or {}
-    logs_text = " ".join(str(x.get("msg") or "") for x in (services_logs.get(root) or [])).lower()
-    deploys = services_deploys.get(root) or []
-    latest_deploy = deploys[0] if deploys else {}
-
-    # 2. 健康/自愈误报抑制
-    if m.get("status") == "healthy" and float(m.get("error_rate_pct", 0)) < 1.0 and int(m.get("p99_ms", 0)) < 200:
-        return {
-            "root_service": root,
-            "diagnosis": f"{root} 当前实时指标正常（错误率 {m.get('error_rate_pct')}%、P99 {m.get('p99_ms')}ms），判定为短暂抖动已自愈，无需发起高危变更。",
-            "proposed_action": "none",
-            "proposed_args": {},
-        }
-
-    # 3. 突发流量未限流
-    if int(m.get("qps", 0)) >= 3000 or "traffic spike" in logs_text or "rate_limit_qps" in logs_text:
-        return {
-            "root_service": root,
-            "diagnosis": f"{root} 遭遇突发流量洪峰（当前 QPS={m.get('qps')}，限流阈值={m.get('rate_limit_qps')}），导致 P99 飙升至 {m.get('p99_ms')}ms；建议立即下调限流阈值至 1500 QPS 保护上游。",
-            "proposed_action": "set_rate_limit",
-            "proposed_args": {"service": root, "max_qps": 1500},
-        }
-
-    # 4. 近期发版引发异常（日志含 after release 或刚发布新版本）
-    if "after release" in logs_text or (
-        latest_deploy.get("version") == m.get("current_version")
-        and m.get("previous_version")
-        and ("timeout" in logs_text or "full table scan" in logs_text or "500" in logs_text)
-        and "connection pool exhausted" not in logs_text
-        and "outofmemory" not in logs_text
-    ):
-        target_v = str(m.get("previous_version") or "v1.0.0")
-        cascade_note = (
-            f"（告警虽出现在 {alert_service}，但追踪下游依赖发现根因为 {root}）"
-            if root != alert_service else ""
-        )
-        return {
-            "root_service": root,
-            "diagnosis": (
-                f"{root} 发布 {m.get('current_version')}（{latest_deploy.get('note', '近期变更')}）后错误率飙升至 "
-                f"{m.get('error_rate_pct')}%、P99 {m.get('p99_ms')}ms{cascade_note}；建议回滚至上一稳定版本 {target_v}。"
-            ),
-            "proposed_action": "rollback_release",
-            "proposed_args": {"service": root, "target_version": target_v},
-        }
-
-    # 5. 内存泄漏 / FullGC / 数据库连接池耗尽
-    if (
-        float(m.get("cpu_pct", 0)) >= 90.0
-        or float(m.get("db_conn_pct", 0)) >= 92.0
-        or "outofmemory" in logs_text
-        or "connection pool exhausted" in logs_text
-    ):
-        reason = "内存泄漏与 FullGC 频发" if float(m.get("cpu_pct", 0)) >= 90.0 else "数据库连接池泄漏耗尽"
-        return {
-            "root_service": root,
-            "diagnosis": f"{root} 出现{reason}（CPU={m.get('cpu_pct')}%，连接池={m.get('db_conn_pct')}%，近期无代码发布），建议执行滚动重启释放资源。",
-            "proposed_action": "restart_service",
-            "proposed_args": {"service": root},
-        }
-
-    return {
-        "root_service": root,
-        "diagnosis": f"{root} 存在性能波动，暂未命中自动变更规则，建议人工持续观察。",
-        "proposed_action": "none",
-        "proposed_args": {},
-    }
-
-
 class OpsAgentRuntime:
-    """封装 LangGraph 状态图、Checkpointer、审批恢复与幂等审计。"""
+    """封装 LangGraph 状态图、SQLite 持久化 Checkpointer、双模式规划器、审批恢复与幂等审计。"""
 
-    def __init__(self, cluster: SandboxCluster, store: AuditStore, yanju_mcp_url: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        cluster: SandboxCluster,
+        store: AuditStore,
+        yanju_mcp_url: Optional[str] = None,
+        checkpointer: Optional[BaseCheckpointSaver] = None,
+        llm_caller: Optional[Any] = None,
+    ) -> None:
         self.cluster = cluster
         self.store = store
         self.toolkit = OpsToolkit(cluster, yanju_mcp_url=yanju_mcp_url)
-        self.checkpointer = MemorySaver()
+        self.checkpointer: BaseCheckpointSaver = checkpointer or SQLiteCheckpointer(store.db_path)
+        self._owns_checkpointer = checkpointer is None
+        self._llm_caller = llm_caller
         self.graph = self._build_graph()
+
+    def close(self) -> None:
+        self.toolkit.close()
+        if self._owns_checkpointer and hasattr(self.checkpointer, "close"):
+            self.checkpointer.close()
+
+    def checkpointer_info(self) -> Dict[str, Any]:
+        is_sqlite = isinstance(self.checkpointer, SQLiteCheckpointer)
+        return {
+            "backend": "sqlite-wal" if is_sqlite else type(self.checkpointer).__name__,
+            "persistent": is_sqlite and getattr(self.checkpointer, "db_path", ":memory:") != ":memory:",
+        }
+
+    def planner_info(self) -> Dict[str, Any]:
+        return planner_status()
 
     def _build_graph(self):
         sg = StateGraph(OpsState)
@@ -212,10 +155,18 @@ class OpsAgentRuntime:
     def _plan_action_node(self, state: OpsState) -> Dict[str, Any]:
         t0 = time.perf_counter()
         role = normalize_role(state.get("actor_role", "intern"))
-        plan = _deterministic_plan(state["alert_service"], state.get("evidence") or {})
+        evidence = dict(state.get("evidence") or {})
+        plan = plan_incident(
+            alert_service=state["alert_service"],
+            alert_message=state.get("alert_message", ""),
+            evidence=evidence,
+            visible_tools=state.get("visible_tools") or [],
+            llm_caller=self._llm_caller,
+        )
         action = plan["proposed_action"]
         args = plan["proposed_args"]
         diagnosis = plan["diagnosis"]
+        planner_src = str(plan.get("planner_source") or "rule")
 
         # RBAC 第一层防线：若当前角色无权访问该写工具，直接降级为只读建议，不发起写操作审批
         if action != "none" and not can_execute_tool(role, action):
@@ -233,11 +184,15 @@ class OpsAgentRuntime:
                 incident_id=state["incident_id"],
             )
 
+        evidence["planner"] = {
+            "source": planner_src,
+            "fallback_reason": plan.get("fallback_reason", ""),
+        }
         ms = int((time.perf_counter() - t0) * 1000)
         tl = _step(
             state.get("timeline") or [],
             "plan_action",
-            f"根因定位为 {plan['root_service']}；拟定动作：{action}",
+            f"根因定位为 {plan['root_service']}；拟定动作：{action}（规划器：{planner_src}）",
             ms,
         )
         return {
@@ -245,6 +200,7 @@ class OpsAgentRuntime:
             "diagnosis": diagnosis,
             "proposed_action": action,
             "proposed_args": args,
+            "evidence": evidence,
             "timeline": tl,
         }
 
@@ -458,7 +414,8 @@ class OpsAgentRuntime:
                 "timeline": _step(state.get("timeline") or [], "execute_action", msg),
             }
 
-        # 6. 执行受控写操作 + 自动复检监控指标
+        # 6. 记录变更前指标快照 + 执行受控写操作 + 自动复检监控指标
+        pre_check = self.toolkit.get_metrics(target_svc)
         try:
             exec_res = self.toolkit.execute_write(tool_name, tool_args)
         except (ValueError, KeyError, TypeError) as e:
@@ -483,11 +440,27 @@ class OpsAgentRuntime:
             "idempotency_key": idem_key,
             "idempotent_replay": False,
             "execution": exec_res,
+            "pre_verification": {
+                "service": target_svc,
+                "status": pre_check.get("status"),
+                "error_rate_pct": pre_check.get("error_rate_pct"),
+                "p99_ms": pre_check.get("p99_ms"),
+                "qps": pre_check.get("qps"),
+                "cpu_pct": pre_check.get("cpu_pct"),
+                "db_conn_pct": pre_check.get("db_conn_pct"),
+                "current_version": pre_check.get("current_version"),
+                "rate_limit_qps": pre_check.get("rate_limit_qps"),
+            },
             "post_verification": {
                 "service": target_svc,
                 "status": post_check.get("status"),
                 "error_rate_pct": post_check.get("error_rate_pct"),
                 "p99_ms": post_check.get("p99_ms"),
+                "qps": post_check.get("qps"),
+                "cpu_pct": post_check.get("cpu_pct"),
+                "db_conn_pct": post_check.get("db_conn_pct"),
+                "current_version": post_check.get("current_version"),
+                "rate_limit_qps": post_check.get("rate_limit_qps"),
             },
         }
         self.store.save_idempotent_receipt(idem_key, tool_name, target_svc, receipt)

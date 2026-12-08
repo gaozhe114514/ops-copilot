@@ -2,6 +2,8 @@
 """运维工具集：只读排查工具 + 高危写操作执行器 + 「言据」MCP 规范检索桥接。"""
 import json
 import os
+import shlex
+import sys
 import time
 from pathlib import Path
 from threading import RLock
@@ -42,17 +44,83 @@ class OpsToolkit:
     def __init__(self, cluster: SandboxCluster, yanju_mcp_url: Optional[str] = None) -> None:
         self.cluster = cluster
         self._explicit_url = (yanju_mcp_url or "").strip()
+        self._runtime_mode: Optional[str] = None
+        self._runtime_endpoint: str = ""
+        self._runtime_token: str = ""
         self._client: Optional[MCPClient] = None
         self._client_lock = RLock()
         self._runbook_cache: Dict[str, Dict[str, Any]] = {}
+        self._tools_cache: List[str] = []
         self.last_mcp_error: str = ""
 
     # ---- MCP 连接管理 ----
 
     def _build_client(self) -> Optional[MCPClient]:
+        if self._runtime_mode is not None:
+            if self._runtime_mode == "off":
+                return None
+            if self._runtime_mode == "http" and self._runtime_endpoint:
+                return MCPClient.http(self._runtime_endpoint, token=self._runtime_token)
+            if self._runtime_mode == "demo":
+                return MCPClient.stdio(
+                    [sys.executable, "-u", "-m", "mcp_servers.yanju_mock"],
+                    cwd=str(REPO_ROOT),
+                )
+            if self._runtime_mode == "stdio" and self._runtime_endpoint:
+                argv = shlex.split(self._runtime_endpoint, posix=(os.name != "nt"))
+                if os.name == "nt":
+                    argv = [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a for a in argv]
+                return MCPClient.stdio(argv, cwd=str(REPO_ROOT))
+            return None
         if self._explicit_url:
             return MCPClient.http(self._explicit_url)
         return MCPClient.from_env(repo_root=REPO_ROOT)
+
+    def configure_mcp(self, mode: str, endpoint: str = "", token: str = "") -> Dict[str, Any]:
+        """运行时配置并测试连接「言据」MCP 服务。"""
+        ep = (endpoint or "").strip()
+        tk = (token or "").strip()
+        with self._client_lock:
+            self._reset_client()
+            self._runbook_cache.clear()
+            self._tools_cache = []
+            self.last_mcp_error = ""
+
+            if mode == "off":
+                self._runtime_mode = "off"
+                self._runtime_endpoint = ""
+                self._runtime_token = ""
+                return {"ok": True, "status": self.mcp_status()}
+
+            if mode == "http":
+                if not (ep.startswith("http://") or ep.startswith("https://")):
+                    self.last_mcp_error = "请输入以 http:// 或 https:// 开头的 MCP 地址"
+                    return {"ok": False, "error": self.last_mcp_error, "status": self.mcp_status()}
+            elif mode == "stdio":
+                if not ep:
+                    self.last_mcp_error = "请输入本地 MCP 启动命令"
+                    return {"ok": False, "error": self.last_mcp_error, "status": self.mcp_status()}
+            elif mode != "demo":
+                self.last_mcp_error = f"不支持的连接模式: {mode}"
+                return {"ok": False, "error": self.last_mcp_error, "status": self.mcp_status()}
+
+            self._runtime_mode = mode
+            self._runtime_endpoint = ep
+            self._runtime_token = tk
+            try:
+                client = self._build_client()
+                if client is None:
+                    raise MCPError("无法初始化 MCP 客户端")
+                client.initialize()
+                tools = client.list_tools()
+                self._client = client
+                self._tools_cache = [str(t.get("name", "")) for t in tools if t.get("name")]
+                self.last_mcp_error = ""
+                return {"ok": True, "tools": self._tools_cache, "status": self.mcp_status()}
+            except Exception as e:
+                self._reset_client()
+                self.last_mcp_error = str(e)
+                return {"ok": False, "error": self.last_mcp_error, "status": self.mcp_status()}
 
     def _ensure_client(self) -> Optional[MCPClient]:
         with self._client_lock:
@@ -76,18 +144,32 @@ class OpsToolkit:
     def mcp_status(self) -> Dict[str, Any]:
         """暴露 MCP 连通性，供 UI 徽章与 /health 使用。"""
         client = self._client
-        configured = bool(
-            self._explicit_url
-            or (os.environ.get("YANJU_MCP_URL") or "").strip()
-            or (os.environ.get("YANJU_MCP_CMD") or "").strip()
-            or (os.environ.get("OPS_MCP_DEMO") or "").strip().lower() in ("1", "true", "yes")
-        )
+        if self._runtime_mode is not None:
+            mode = self._runtime_mode
+            endpoint = self._runtime_endpoint
+            configured = mode != "off"
+        else:
+            url = self._explicit_url or (os.environ.get("YANJU_MCP_URL") or "").strip()
+            cmd = (os.environ.get("YANJU_MCP_CMD") or "").strip()
+            demo = (os.environ.get("OPS_MCP_DEMO") or "").strip().lower() in ("1", "true", "yes")
+            if url:
+                mode, endpoint, configured = "http", url, True
+            elif cmd:
+                mode, endpoint, configured = "stdio", cmd, True
+            elif demo:
+                mode, endpoint, configured = "demo", "", True
+            else:
+                mode, endpoint, configured = "off", "", False
         return {
             "configured": configured,
             "connected": bool(client is not None and client.alive),
+            "mode": mode,
+            "endpoint": endpoint,
+            "has_token": bool(self._runtime_token or (os.environ.get("YANJU_MCP_TOKEN") or "").strip()),
             "transport": client.label if client is not None else "",
             "server": (client.server_info.get("name") if client is not None else "") or "",
             "server_version": (client.server_info.get("version") if client is not None else "") or "",
+            "tools": list(self._tools_cache),
             "last_error": self.last_mcp_error,
         }
 
@@ -126,9 +208,21 @@ class OpsToolkit:
 
     def _builtin_runbook(self, topic: str) -> Dict[str, Any]:
         t = (topic or "").lower()
-        for key, text in BUILTIN_RUNBOOK.items():
-            if key in t:
-                return {"source": "builtin-runbook", "title": f"内置 {key} 规范", "text": text, "citations": []}
+        zh_rules = [
+            ("rate_limit", ("rate_limit", "限流", "流量", "qps", "洪峰", "暴涨")),
+            ("restart", ("restart", "重启", "内存", "oom", "gc", "连接池", "pool")),
+            ("false_alarm", ("false_alarm", "误报", "自愈", "抖动")),
+            ("rollback", ("rollback", "回滚", "发版", "慢 sql", "超时", "5xx")),
+        ]
+        cn_names = {
+            "rate_limit": "内置限流规范",
+            "restart": "内置重启规范",
+            "false_alarm": "内置误报抑制规范",
+            "rollback": "内置回滚规范",
+        }
+        for key, kws in zh_rules:
+            if any(k in t for k in kws):
+                return {"source": "builtin-runbook", "title": cn_names[key], "text": BUILTIN_RUNBOOK[key], "citations": []}
         return {
             "source": "builtin-runbook",
             "title": "内置回滚规范",
@@ -139,10 +233,14 @@ class OpsToolkit:
     def _mcp_runbook(self, topic: str) -> Optional[Dict[str, Any]]:
         started = time.perf_counter()
         try:
+            timeout = float(os.environ.get("OPS_MCP_TIMEOUT", "12.0"))
+        except ValueError:
+            timeout = 12.0
+        try:
             client = self._ensure_client()
             if client is None:
                 return None
-            result = client.call_tool("search_kb", {"query": topic, "top_k": 2}, timeout=3.0)
+            result = client.call_tool("search_kb", {"query": topic, "top_k": 2}, timeout=timeout)
             text = _extract_text(result)
             if not text:
                 raise MCPError("search_kb 返回空内容")
@@ -153,8 +251,10 @@ class OpsToolkit:
             except json.JSONDecodeError:
                 payload = {"answer": text, "sources": []}
             answer = str(payload.get("answer") or text)
-            sources = payload.get("sources") or []
-            citation = sources[0].get("title") if sources and isinstance(sources[0], dict) else ""
+            sources = payload.get("sources") or payload.get("results") or payload.get("hits") or []
+            citation = ""
+            if sources and isinstance(sources[0], dict):
+                citation = str(sources[0].get("title") or sources[0].get("doc_title") or sources[0].get("source") or "")
             self.last_mcp_error = ""
             return {
                 "source": "yanju-mcp",
@@ -162,15 +262,18 @@ class OpsToolkit:
                 "text": answer,
                 "citations": sources,
                 "server": client.server_info.get("name") or "",
-                "elapsed_ms": int((time.perf_counter() - started) * 1000),
+                "latency_ms": int((time.perf_counter() - started) * 1000),
             }
         except (MCPError, OSError, ValueError) as e:
             self.last_mcp_error = f"{type(e).__name__}: {e}"
-            self._reset_client()  # 断连后下次调用自动重连，而不是永久降级
+            # HTTP 模式单次检索超时不销毁已建立的连接，避免左下角误报「未连接」；仅当 stdio 子进程死亡时重建
+            if self._client is not None and not self._client.label.startswith("http:"):
+                self._reset_client()
             return None
         except Exception as e:  # 任何意外都必须降级，规范检索不能拖垮应急主链路
             self.last_mcp_error = f"{type(e).__name__}: {e}"
-            self._reset_client()
+            if self._client is not None and not self._client.label.startswith("http:"):
+                self._reset_client()
             return None
 
     def query_runbook(self, topic: str) -> Dict[str, Any]:

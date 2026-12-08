@@ -34,6 +34,7 @@ class AuditStore:
     def __init__(self, db_path: str = ":memory:") -> None:
         self._lock = RLock()
         self._db_path = db_path
+        self.db_path = db_path
         if db_path != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(db_path, check_same_thread=False)

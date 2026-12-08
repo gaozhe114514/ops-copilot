@@ -23,8 +23,8 @@ DB_PATH = os.environ.get("OPS_DB_PATH", str(ROOT / "data" / "ops_copilot.db"))
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     yield
-    # 关闭时释放 MCP 子进程，避免留下孤儿进程
-    runtime.toolkit.close()
+    # 关闭时释放 MCP 子进程与持久化连接，避免留下孤儿进程
+    runtime.close()
 
 
 app = FastAPI(title="值守 · OpsCopilot", version="0.2.0", lifespan=lifespan)
@@ -59,6 +59,12 @@ class BumpVersionRequest(BaseModel):
     reason: str = Field(default="另一位值班员手动变更线上配置")
 
 
+class MCPConnectRequest(BaseModel):
+    mode: str = Field(..., pattern="^(http|stdio|demo|off)$")
+    endpoint: str = Field(default="")
+    token: str = Field(default="")
+
+
 @app.get("/")
 def index():
     return FileResponse(ROOT / "web" / "index.html")
@@ -69,10 +75,12 @@ def health() -> Dict[str, Any]:
     return {
         "status": "ok",
         "name": "ops-copilot",
-        "version": "0.2.0",
+        "version": "0.3.0",
         "services": len(cluster.list_services()),
         "scenarios": len(SCENARIOS),
         "approval_ttl_seconds": approval_ttl_seconds(),
+        "checkpointer": runtime.checkpointer_info(),
+        "planner": runtime.planner_info(),
         "mcp": runtime.toolkit.mcp_status(),
     }
 
@@ -86,6 +94,8 @@ def get_config() -> Dict[str, Any]:
             role: {"label": cfg["label"], "can_approve": cfg["can_approve"]}
             for role, cfg in ROLE_PERMISSIONS.items()
         },
+        "checkpointer": runtime.checkpointer_info(),
+        "planner": runtime.planner_info(),
         "mcp": runtime.toolkit.mcp_status(),
     }
 
@@ -199,6 +209,23 @@ def decide_approval(approval_id: str, req: DecideApprovalRequest) -> Dict[str, A
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/mcp/status")
+def mcp_status() -> Dict[str, Any]:
+    return runtime.toolkit.mcp_status()
+
+
+@app.post("/mcp/connect")
+def mcp_connect(req: MCPConnectRequest) -> Dict[str, Any]:
+    res = runtime.toolkit.configure_mcp(req.mode, req.endpoint, token=req.token)
+    store.append_audit("operator", "sre", "mcp_configured", {
+        "mode": req.mode,
+        "endpoint": req.endpoint,
+        "ok": res.get("ok"),
+        "server": (res.get("status") or {}).get("server", ""),
+    })
+    return res
 
 
 @app.get("/audit")
