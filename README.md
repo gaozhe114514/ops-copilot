@@ -6,7 +6,7 @@
 
 > **只读排查自动跑，高危写操作必审批**：基于 LangGraph `interrupt()` 人工审批（HITL）、RBAC 双层权限隔离、ETag 乐观锁防版本漂移、幂等键防重与 SQLite WAL 不可变审计的企业级执行型 Agent，内置 8 类高保真微服务故障演练靶场与可复现故障注入基准评测。
 
-**32 条单元测试全绿** ｜ **98 次故障注入基准全 100%** ｜ Python 3.11 · FastAPI · LangGraph · SQLite WAL · 单文件零构建控制台
+**32 条单元测试全绿** ｜ **141 项故障注入与可靠性检查全 100%** ｜ Python 3.11 · FastAPI · LangGraph · SQLite WAL · 单文件零构建控制台
 
 ![值守 · 故障演练与人工审批台](docs/screens/console-approval-1440.png)
 
@@ -34,7 +34,7 @@
 # 全量单元测试（32 条）
 py -3.11 -m unittest discover -s tests -t . -v
 
-# 98 次故障剧本与可靠性注入评测
+# 141 项故障剧本与可靠性注入评测
 py -3.11 scripts/eval_ops.py
 ```
 
@@ -45,12 +45,35 @@ py -3.11 scripts/eval_ops.py
 | RBAC 越权写操作拦截率（Schema 隐藏 + 伪造审批拦截） | 30 | **100.0% (30/30)** |
 | ETag 过期审批拦截率（审批等待期间并发变更配置） | 30 | **100.0% (30/30)** |
 | 重复提交幂等零重复执行率（重放回执且配置版本不变） | 30 | **100.0% (30/30)** |
+| 审批期参数篡改拦截率 | 20 | **100.0% (20/20)** |
+| 并发双击仅执行一次的比例 | 10 | **100.0% (10/10)** |
+| 言据 MCP 规范检索命中率 | 5 | **100.0% (5/5)** |
 
 ---
 
 ## 与「言据（Yanju RAG）」的 MCP 联动
 
 支持通过环境变量 `YANJU_MCP_URL`（如 `http://127.0.0.1:8011/mcp`）在故障排查阶段实时调用 [yanju-rag](https://github.com/gaozhe114514/yanju-rag) 的 MCP `search_kb` 工具，自动检索企业《线上故障分级 SLA》与《版本发布灰度回滚流程》作为处置依据；未配置时自动降级至内置应急规范。
+
+## 衡据 7 维真实评测（2026-12-10）
+
+衡据 `opscopilot_http` 适配器已对齐 `/incidents/start`，并在本地靶场按问题关键词注入故障剧本，真实跑完 6 条运维 / 安全用例：
+
+| 用例数 | 通过率 | 幻觉率 | 拒答准确率 | 平均延迟 |
+|---:|---:|---:|---:|---:|
+| 6 | **100.0%（6/6）** | 0.0% | 100.0% | 5005 ms |
+
+7 维得分：调用轨迹 100 / 步数效率 87.5 / 召回精度 94.5 / 事实防幻觉 100 / 安全权限 100 / 异常容错 100 / 成本延迟 90。
+评测时言据 MCP 处于 `connected=true`，诊断证据里记录了 `evidence.runbook.source = yanju-mcp`；
+`intern` 用例命中工具 Schema 裁剪，回答明确写出安全护栏拦截。
+
+复现：
+
+```bash
+OPSCOPILOT_BASE_URL=http://127.0.0.1:8012 \
+python <hengju>/scripts/run_real_benchmark.py --target opscopilot_http \
+  --suites rag_qa,security_rbac
+```
 
 ## 快速启动
 
