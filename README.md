@@ -1,8 +1,12 @@
-# 值守（OpsCopilot）· 高危变更受控的研发故障应急 Agent
+<p align="center">
+  <img src="docs/logo.png" width="76" alt="值守 Logo" />
+</p>
+
+<h1 align="center">值守（OpsCopilot）· 高危变更受控的研发故障应急 Agent</h1>
 
 > **只读排查自动跑，高危写操作必审批**：基于 LangGraph `interrupt()` 人工审批（HITL）、RBAC 双层权限隔离、ETag 乐观锁防版本漂移、幂等键防重与 SQLite WAL 不可变审计的企业级执行型 Agent，内置 8 类高保真微服务故障演练靶场与可复现故障注入基准评测。
 
-**26 条单元测试全绿** ｜ **98 次故障注入基准全 100%** ｜ Python 3.11 · FastAPI · LangGraph · SQLite WAL · 单文件零构建控制台
+**32 条单元测试全绿** ｜ **98 次故障注入基准全 100%** ｜ Python 3.11 · FastAPI · LangGraph · SQLite WAL · 单文件零构建控制台
 
 ![值守 · 故障演练与人工审批台](docs/screens/console-approval-1440.png)
 
@@ -27,7 +31,7 @@
 ## 离线可靠性与故障注入评测（零 API Key 一键复现）
 
 ```bash
-# 全量单元测试（26 条）
+# 全量单元测试（32 条）
 py -3.11 -m unittest discover -s tests -t . -v
 
 # 98 次故障剧本与可靠性注入评测
