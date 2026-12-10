@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>值守 · OpsCopilot</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36' fill='none'%3E%3Cpath d='M7 10L11 6H13.5V30H11L7 26V10Z' fill='%23181b26'/%3E%3Cpath d='M17.5 6H25.5L29 9.5V13L21.5 20.5H17.5V6Z' fill='%23181b26'/%3E%3Cpath d='M29 20V26.5L25.5 30H19L29 20Z' fill='%23181b26'/%3E%3Cpath d='M27.5 16.5L29 18L23 24L21.5 22.5L27.5 16.5Z' fill='%237c5cbf'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/png" href="/logo.png">
   <style>
     /* Catppuccin Light 极简降噪规范 */
     :root {
@@ -75,7 +75,7 @@
       flex: none;
       box-shadow: 0 2px 8px rgba(136, 57, 239, 0.22);
     }
-    .brand-mark svg { width: 30px; height: 30px; display: block; }
+    .brand-mark svg, .brand-mark img { width: 30px; height: 30px; display: block; object-fit: contain; }
     .brand-title {
       display: flex;
       align-items: baseline;
@@ -848,12 +848,7 @@
     <aside class="sidebar">
       <div class="brand">
         <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M7 10L11 6H13.5V30H11L7 26V10Z" fill="#181b26"/>
-            <path d="M17.5 6H25.5L29 9.5V13L21.5 20.5H17.5V6Z" fill="#181b26"/>
-            <path d="M29 20V26.5L25.5 30H19L29 20Z" fill="#181b26"/>
-            <path d="M27.5 16.5L29 18L23 24L21.5 22.5L27.5 16.5Z" fill="#7c5cbf"/>
-          </svg>
+          <img src="/logo.png" alt="值守">
         </div>
         <div class="brand-title">
           <span class="brand-name">值守</span>

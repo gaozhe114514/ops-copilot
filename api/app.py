@@ -70,6 +70,11 @@ def index():
     return FileResponse(ROOT / "web" / "index.html")
 
 
+@app.get("/logo.png")
+def logo_png():
+    return FileResponse(ROOT / "docs" / "logo.png", media_type="image/png")
+
+
 @app.get("/health")
 def health() -> Dict[str, Any]:
     return {
