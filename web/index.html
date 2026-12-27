@@ -1,96 +1,83 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>值守 · OpsCopilot</title>
-  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="icon" type="image/png" href="/logo.png" />
   <style>
-    /* Catppuccin Light 极简降噪规范 */
     :root {
-      --bg: #eff1f5;
-      --chrome: #e6e9ef;
-      --surface: #f7f8fb;
-      --white: #ffffff;
-      --ink: #4c4f69;
-      --ink-strong: #26293d;
-      --muted: #7c7f93;
-      --muted-soft: #9ca0b0;
-      --line: #dce0e8;
-      --line-soft: #e8ebf1;
-      --brand: #8839ef;
-      --brand-dark: #7329d6;
-      --brand-soft: #f1e9fc;
-      --ok: #1f8a5b;
-      --ok-soft: #e8f6ee;
-      --warn: #b8710c;
-      --warn-soft: #fdf3e1;
-      --danger: #d20f39;
-      --danger-soft: #fce8ed;
-      --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Noto Sans SC", system-ui, sans-serif;
-      --mono: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      --shadow-sheet: 0 1px 8px rgba(76, 79, 105, 0.045);
-      --shadow-card: 0 1px 3px rgba(76, 79, 105, 0.04);
+      --bg: #ffffff;
+      --sidebar: #fafafa;
+      --inspector: #fcfcfd;
+      --ink: #111318;
+      --ink-2: #374151;
+      --muted: #6b7280;
+      --muted-2: #9ca3af;
+      --line: #e5e7eb;
+      --line-soft: #eceef2;
+      --hover: #f3f4f6;
+      --danger: #dc2626;
+      --warn: #d97706;
+      --ok: #16a34a;
+      --accent: #111318;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
     }
 
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    * { box-sizing: border-box; }
     html, body {
-      height: 100%;
-      font-family: var(--sans);
-      background: var(--chrome);
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
       color: var(--ink);
+      font-family: var(--sans);
+      font-size: 14px;
+      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
-      text-rendering: optimizeLegibility;
     }
 
-    /* 双栏工作台 */
-    .shell {
-      display: flex;
-      height: 100vh;
-      overflow: hidden;
-      padding: 10px 10px 10px 0;
+    .app {
+      min-height: 100vh;
+      display: grid;
+      grid-template-columns: 208px minmax(0, 1fr);
     }
 
-    /* 极简左侧栏 */
+    /* 左侧极简导航栏 */
     .sidebar {
-      width: 220px;
-      flex: none;
-      padding: 14px 12px 16px;
+      background: var(--sidebar);
+      border-right: 1px solid var(--line-soft);
       display: flex;
       flex-direction: column;
-      gap: 20px;
+      justify-content: space-between;
+      padding: 16px 12px;
+      position: sticky;
+      top: 0;
+      height: 100vh;
     }
     .brand {
       display: flex;
       align-items: center;
-      gap: 10px;
-      padding: 4px 8px;
+      gap: 9px;
+      padding: 4px 8px 18px;
     }
-    .brand-mark {
-      width: 30px;
-      height: 30px;
-      border-radius: 9px;
-      display: grid;
-      place-items: center;
-      flex: none;
-      box-shadow: 0 2px 8px rgba(136, 57, 239, 0.22);
-    }
-    .brand-mark svg, .brand-mark img { width: 30px; height: 30px; display: block; object-fit: contain; }
-    .brand-title {
-      display: flex;
-      align-items: baseline;
-      gap: 6px;
+    .brand-logo {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      object-fit: cover;
+      flex-shrink: 0;
     }
     .brand-name {
-      font-size: 15px;
+      font-size: 14px;
       font-weight: 700;
-      color: var(--ink-strong);
-      letter-spacing: 0.01em;
+      letter-spacing: -0.01em;
+      color: var(--ink);
     }
-    .brand-en {
-      font-size: 11.5px;
-      color: var(--muted);
-      font-weight: 500;
+    .brand-sub {
+      font-size: 11px;
+      color: var(--muted-2);
+      font-family: var(--mono);
     }
 
     .nav {
@@ -100,99 +87,711 @@
     }
     .nav-btn {
       width: 100%;
+      border: 0;
+      background: transparent;
+      color: var(--muted);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 7px 10px;
+      border-radius: 6px;
+      cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      padding: 9px 11px;
-      border: 0;
-      border-radius: 9px;
-      background: transparent;
-      color: var(--ink);
-      font-family: var(--sans);
-      font-size: 13.5px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 0.14s ease, color 0.14s ease;
-      text-align: left;
+      transition: background 0.12s ease, color 0.12s ease;
     }
-    .nav-btn:hover { background: rgba(76, 79, 105, 0.055); }
+    .nav-btn:hover { background: var(--hover); color: var(--ink); }
     .nav-btn.active {
-      background: var(--white);
-      color: var(--ink-strong);
+      background: #eceef2;
+      color: var(--ink);
       font-weight: 600;
-      box-shadow: 0 1px 3px rgba(76, 79, 105, 0.06);
     }
     .nav-count {
-      font-size: 11.5px;
       font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted-2);
       font-variant-numeric: tabular-nums;
-      color: var(--muted-soft);
     }
-    .nav-btn.active .nav-count { color: var(--brand); font-weight: 600; }
+    .nav-btn.active .nav-count { color: var(--ink-2); }
 
-    /* 侧栏底部 MCP 入口 + 角色切换 */
-    .side-footer {
-      margin-top: auto;
-      padding: 12px 6px 4px;
-      border-top: 1px solid var(--line);
+    .side-foot {
+      border-top: 1px solid var(--line-soft);
+      padding-top: 12px;
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
     }
     .mcp-entry {
       width: 100%;
+      border: 0;
+      background: transparent;
+      padding: 6px 8px;
+      border-radius: 6px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
-      padding: 8px 10px;
-      border-radius: 9px;
-      border: 1px solid var(--line);
-      background: rgba(255, 255, 255, 0.72);
-      color: var(--ink-strong);
-      font-family: var(--sans);
-      font-size: 12.5px;
-      font-weight: 500;
       cursor: pointer;
-      transition: border-color 0.14s ease, background 0.14s ease;
+      font-family: var(--sans);
+      font-size: 12px;
+      color: var(--muted);
+      transition: background 0.12s ease, color 0.12s ease;
     }
-    .mcp-entry:hover { border-color: var(--brand); background: var(--white); }
-    .mcp-entry-left {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      min-width: 0;
-    }
-    .mcp-entry-left svg { width: 14px; height: 14px; color: var(--brand); flex: none; }
+    .mcp-entry:hover { background: var(--hover); color: var(--ink); }
     .mcp-entry-state {
       display: inline-flex;
       align-items: center;
       gap: 5px;
       font-size: 11.5px;
+      color: var(--muted-2);
+    }
+    .mcp-entry-state.on { color: var(--ok); font-weight: 500; }
+
+    .role-block {
+      padding: 0 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .side-label {
+      font-size: 11px;
+      color: var(--muted-2);
+      font-weight: 500;
+    }
+    .role-select {
+      width: 100%;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      outline: none;
+      cursor: pointer;
+    }
+    .role-select:focus { border-color: var(--ink); }
+    .role-hint {
+      font-size: 11px;
+      color: var(--muted-2);
+      line-height: 1.45;
+    }
+
+    /* 状态圆点（仅用于真实指标语义） */
+    .dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .dot.healthy { background: var(--ok); }
+    .dot.degraded { background: var(--warn); }
+    .dot.critical { background: var(--danger); }
+    .dot.off { background: #d1d5db; }
+
+    /* 右侧主区 */
+    .main {
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+    }
+
+    /* 顶部命令行式工具条 */
+    .topbar {
+      height: 54px;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(8px);
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex: 1;
+    }
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-shrink: 0;
+    }
+    .page-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    .top-sep {
+      color: #d1d5db;
+      font-size: 13px;
+      user-select: none;
+    }
+    .scenario-select {
+      max-width: 360px;
+      min-width: 200px;
+      flex: 1;
+      padding: 6px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      outline: none;
+      cursor: pointer;
+    }
+    .scenario-select:focus { border-color: var(--ink); }
+
+    .cluster-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 500;
       color: var(--muted);
       white-space: nowrap;
     }
-    .mcp-entry-state.on { color: var(--ok); font-weight: 600; }
-    .dot.off { background: var(--muted-soft); }
 
-    .role-block {
+    /* 按钮体系：黑白高对比，零多余装饰 */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 6px 13px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease;
+    }
+    .btn:hover:not(:disabled) { background: var(--hover); border-color: #d1d5db; }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn.primary {
+      background: var(--ink);
+      border-color: var(--ink);
+      color: #ffffff;
+    }
+    .btn.primary:hover:not(:disabled) { background: #262a33; border-color: #262a33; }
+    .btn.danger {
+      background: var(--bg);
+      border-color: var(--line);
+      color: var(--danger);
+    }
+    .btn.danger:hover:not(:disabled) { background: #fef2f2; border-color: #fecaca; }
+    .btn.ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 8px;
+    }
+    .btn.ghost:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
+
+    .view { display: none; flex: 1; }
+    .view.active { display: flex; flex-direction: column; }
+
+    /* 核心视图一：Linear 双栏细线平面（左研判 + 右审批与集群） */
+    .workspace-split {
+      flex: 1;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 344px;
+      align-items: stretch;
+    }
+    .pane-main {
+      padding: 26px 32px 40px;
+      border-right: 1px solid var(--line-soft);
       display: flex;
       flex-direction: column;
-      gap: 6px;
-      padding: 0 4px;
+      gap: 24px;
+      min-width: 0;
     }
-    .side-label {
+    .pane-inspector {
+      background: var(--inspector);
+      padding: 24px 22px 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      min-width: 0;
+    }
+
+    /* 未演练引导态（克制排版） */
+    .standby-block {
+      padding: 12px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-width: 600px;
+    }
+    .standby-kicker {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted-2);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .standby-title {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      margin: 0;
+    }
+    .standby-desc {
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.7;
+      margin: 0;
+    }
+    .standby-steps {
+      border-top: 1px solid var(--line-soft);
+      padding-top: 16px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+    .standby-step-n {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted-2);
+      margin-bottom: 4px;
+    }
+    .standby-step-t {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+      margin-bottom: 2px;
+    }
+    .standby-step-d {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
+    /* 研判结论区（无外框，纯排版） */
+    .conclusion-block {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .conclusion-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .mono-id {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted-2);
+    }
+    .conclusion-title {
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      margin: 0;
+      line-height: 1.35;
+    }
+    .conclusion-text {
+      font-size: 13.5px;
+      color: var(--ink-2);
+      line-height: 1.7;
+      margin: 0;
+    }
+    .runbook-line {
+      font-size: 12px;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .runbook-line b { color: var(--ink); font-weight: 600; }
+    .runbook-line.mcp b { color: var(--ok); }
+    .runbook-line.degraded b { color: var(--warn); }
+
+    /* 章节小标题 */
+    .sec-kicker {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
       font-size: 11.5px;
       font-weight: 600;
       color: var(--muted);
+      letter-spacing: 0.02em;
+    }
+    .sec-kicker-meta {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 400;
+      color: var(--muted-2);
+      font-variant-numeric: tabular-nums;
     }
 
-    /* 言据 MCP 连接弹窗 */
+    /* 指挥官分诊条 */
+    .commander-line {
+      border-top: 1px solid var(--line-soft);
+      padding-top: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .commander-text {
+      font-size: 13px;
+      color: var(--ink-2);
+      line-height: 1.6;
+    }
+
+    /* 3 路专家并行横排（纯 1px 细线网格，零套娃卡片） */
+    .parallel-grid {
+      border-top: 1px solid var(--line-soft);
+      border-bottom: 1px solid var(--line-soft);
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+    .parallel-grid.single {
+      grid-template-columns: 1fr;
+    }
+    .parallel-col {
+      padding: 16px 16px 16px 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+    .parallel-col + .parallel-col {
+      border-left: 1px solid var(--line-soft);
+      padding-left: 16px;
+    }
+    .parallel-col:last-child { padding-right: 0; }
+    .sp-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .sp-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .sp-idx {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted-2);
+      margin-right: 4px;
+    }
+    .sp-tools {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted-2);
+      line-height: 1.4;
+    }
+    .sp-body {
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.6;
+      word-break: break-word;
+    }
+
+    /* 红蓝对抗审查流（结构化日志风，无彩色背景块） */
+    .debate-block {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .debate-list {
+      display: flex;
+      flex-direction: column;
+    }
+    .debate-row {
+      display: grid;
+      grid-template-columns: 78px minmax(0, 1fr);
+      gap: 12px;
+      padding: 9px 0;
+      border-top: 1px solid var(--line-soft);
+      align-items: baseline;
+    }
+    .debate-row:first-child { border-top: 0; padding-top: 2px; }
+    .debate-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: var(--muted);
+    }
+    .debate-tag.reject { color: var(--danger); }
+    .debate-tag.pass { color: var(--ok); }
+    .debate-tag.propose { color: var(--ink); }
+    .debate-body {
+      font-size: 12.5px;
+      color: var(--ink-2);
+      line-height: 1.6;
+    }
+    .debate-body b { color: var(--ink); font-weight: 600; }
+
+    /* 排查轨迹折叠 */
+    .trace-toggle {
+      border-top: 1px solid var(--line-soft);
+      padding-top: 14px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .trace-toggle summary {
+      cursor: pointer;
+      user-select: none;
+      list-style: none;
+    }
+    .trace-toggle summary:hover { color: var(--ink); }
+    .trace-list {
+      margin-top: 10px;
+      padding-left: 12px;
+      border-left: 1px solid var(--line);
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .trace-step {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .trace-step b {
+      color: var(--ink);
+      font-weight: 600;
+      margin-right: 8px;
+    }
+
+    /* 右侧 Inspector：审批闸门 + 集群实时指标表 */
+    .inspector-sec {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .inspector-sec + .inspector-sec {
+      border-top: 1px solid var(--line-soft);
+      padding-top: 20px;
+    }
+    .apr-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      color: var(--ink);
+      line-height: 1.4;
+    }
+    .apr-status-text {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .apr-status-text.pending { color: var(--warn); }
+    .apr-status-text.executed { color: var(--ok); }
+    .apr-status-text.rejected, .apr-status-text.expired_version, .apr-status-text.expired_timeout { color: var(--danger); }
+    .apr-status-text.muted { color: var(--muted-2); }
+
+    .diff-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border: 1px solid var(--line-soft);
+      border-radius: 6px;
+      background: var(--bg);
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+    .diff-k { font-family: var(--sans); font-size: 11.5px; color: var(--muted); }
+    .diff-v { display: flex; align-items: center; gap: 6px; }
+    .diff-old { color: var(--muted-2); text-decoration: line-through; }
+    .diff-new { color: var(--ink); font-weight: 700; }
+
+    .apr-meta-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px 12px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+    .apr-meta-grid span { font-family: var(--mono); color: var(--ink-2); }
+    .ttl-soon { color: var(--danger) !important; font-weight: 600; }
+
+    .apr-actions {
+      display: flex;
+      gap: 8px;
+      padding-top: 2px;
+    }
+    .apr-actions .btn.primary { flex: 1; }
+    .apr-sub-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .edit-args {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .edit-args summary { cursor: pointer; user-select: none; }
+    .edit-args summary:hover { color: var(--ink); }
+    .args-editor {
+      width: 100%;
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      resize: vertical;
+      outline: none;
+    }
+    .args-editor:focus { border-color: var(--ink); }
+    .args-hint { font-size: 11px; color: var(--muted-2); margin-top: 4px; }
+
+    .outcome-note {
+      font-size: 12px;
+      line-height: 1.55;
+      padding: 9px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--line-soft);
+      background: var(--bg);
+      color: var(--ink-2);
+    }
+    .outcome-note.ok { border-color: #bbf7d0; color: #166534; }
+    .outcome-note.err { border-color: #fecaca; color: #991b1b; }
+    .delta-list {
+      margin-top: 6px;
+      padding-top: 6px;
+      border-top: 1px solid var(--line-soft);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    /* 集群实时指标表（右栏下半区，无卡片堆叠） */
+    .svc-table {
+      display: flex;
+      flex-direction: column;
+    }
+    .svc-row {
+      padding: 10px 0;
+      border-top: 1px solid var(--line-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .svc-row:first-child { border-top: 0; padding-top: 2px; }
+    .svc-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .svc-row-name {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .svc-row-err {
+      font-family: var(--mono);
+      font-size: 12px;
+      font-variant-numeric: tabular-nums;
+      font-weight: 600;
+      color: var(--ok);
+    }
+    .svc-row-err.degraded { color: var(--warn); }
+    .svc-row-err.critical { color: var(--danger); }
+    .svc-row-sub {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-left: 13px;
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted-2);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 视图二 & 三：审批记录 / 操作审计（纯白细线列表） */
+    .list-view-wrap {
+      padding: 20px 32px 40px;
+      max-width: 960px;
+      width: 100%;
+    }
+    .record-row {
+      padding: 13px 0;
+      border-bottom: 1px solid var(--line-soft);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .record-row summary {
+      list-style: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .record-row summary::-webkit-details-marker { display: none; }
+    .record-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .record-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+    .record-sub { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+    .record-extra {
+      margin-top: 8px;
+      padding-left: 12px;
+      border-left: 1px solid var(--line);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.7;
+    }
+    .empty-state {
+      padding: 40px 0;
+      font-size: 13px;
+      color: var(--muted-2);
+    }
+
+    /* 言据 MCP 弹窗 */
     .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(38, 41, 61, 0.32);
-      backdrop-filter: blur(2px);
+      background: rgba(17, 19, 24, 0.35);
       display: none;
       align-items: center;
       justify-content: center;
@@ -202,15 +801,15 @@
     .modal-backdrop.open { display: flex; }
     .modal-card {
       width: 100%;
-      max-width: 460px;
-      background: var(--white);
+      max-width: 440px;
+      background: var(--bg);
       border: 1px solid var(--line);
-      border-radius: 15px;
-      box-shadow: 0 18px 42px rgba(38, 41, 61, 0.16);
+      border-radius: 10px;
       padding: 20px 22px;
       display: flex;
       flex-direction: column;
       gap: 16px;
+      box-shadow: 0 20px 48px rgba(17, 19, 24, 0.14);
     }
     .modal-head {
       display: flex;
@@ -218,779 +817,115 @@
       justify-content: space-between;
       gap: 10px;
     }
-    .modal-title-wrap {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-    }
-    .modal-title { font-size: 15px; font-weight: 700; color: var(--ink-strong); }
+    .modal-title-wrap { display: flex; align-items: center; gap: 8px; }
+    .modal-title { font-size: 14.5px; font-weight: 600; color: var(--ink); }
     .modal-close {
-      width: 28px;
-      height: 28px;
-      border-radius: 8px;
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
       border: 0;
       background: transparent;
       color: var(--muted);
       font-size: 18px;
-      line-height: 1;
       cursor: pointer;
     }
-    .modal-close:hover { background: var(--bg); color: var(--ink-strong); }
-
+    .modal-close:hover { background: var(--hover); color: var(--ink); }
     .seg-tabs {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 4px;
+      gap: 3px;
       padding: 3px;
-      border-radius: 10px;
-      background: var(--bg);
+      border-radius: 7px;
+      background: var(--sidebar);
+      border: 1px solid var(--line-soft);
     }
     .seg-tab {
       border: 0;
-      border-radius: 7px;
-      padding: 7px 8px;
+      border-radius: 5px;
+      padding: 6px 8px;
       background: transparent;
       color: var(--muted);
       font-family: var(--sans);
-      font-size: 12.5px;
+      font-size: 12px;
       font-weight: 500;
       cursor: pointer;
-      transition: all 0.14s ease;
     }
     .seg-tab.active {
-      background: var(--white);
-      color: var(--ink-strong);
+      background: var(--bg);
+      color: var(--ink);
       font-weight: 600;
-      box-shadow: 0 1px 3px rgba(76, 79, 105, 0.08);
+      box-shadow: 0 1px 2px rgba(17, 19, 24, 0.06);
     }
-    .field-group {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .field-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+    .field-group { display: flex; flex-direction: column; gap: 6px; }
+    .field-label { font-size: 12px; font-weight: 500; color: var(--ink-2); }
     .field-input {
       width: 100%;
-      padding: 9px 12px;
-      border-radius: 9px;
+      padding: 8px 10px;
+      border-radius: 6px;
       border: 1px solid var(--line);
-      background: var(--surface);
-      color: var(--ink-strong);
+      background: var(--bg);
+      color: var(--ink);
       font-family: var(--mono);
-      font-size: 12.5px;
+      font-size: 12px;
       outline: none;
     }
-    .field-input:focus { border-color: var(--brand); background: var(--white); }
-    .field-hint { font-size: 12px; color: var(--muted); line-height: 1.55; }
+    .field-input:focus { border-color: var(--ink); }
+    .field-hint { font-size: 11.5px; color: var(--muted); line-height: 1.55; }
     .modal-actions {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
     }
-    .role-select {
-      width: 100%;
-      padding: 7px 10px;
-      border-radius: 8px;
-      border: 1px solid var(--line);
-      background: var(--white);
-      color: var(--ink-strong);
-      font-family: var(--sans);
-      font-size: 12.5px;
-      font-weight: 500;
-      outline: none;
-      cursor: pointer;
-    }
-    .role-select:focus { border-color: var(--brand); }
-    .role-hint {
-      font-size: 11.5px;
-      line-height: 1.45;
-      color: var(--muted);
-    }
 
-    /* 右侧浮纸主画布 */
-    .main {
-      flex: 1;
-      min-width: 0;
-      background: var(--bg);
-      border: 1px solid var(--line);
-      border-radius: 16px;
-      box-shadow: var(--shadow-sheet);
-      display: flex;
-      flex-direction: column;
-      overflow: hidden;
-    }
-    .topbar {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      padding: 14px 28px;
-      border-bottom: 1px solid var(--line-soft);
-      background: rgba(255, 255, 255, 0.55);
-    }
-    .topbar-left {
-      display: flex;
-      align-items: center;
-      gap: 14px;
-    }
-    .page-title {
-      font-size: 15px;
-      font-weight: 700;
-      color: var(--ink-strong);
-    }
-    .cluster-indicator {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12.5px;
-      font-weight: 500;
-      color: var(--muted);
-    }
-    .cluster-indicator.bad { color: var(--danger); font-weight: 600; }
-
-    .dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
-    .dot.healthy { background: var(--ok); }
-    .dot.degraded { background: var(--warn); }
-    .dot.critical { background: var(--danger); }
-
-    /* 按钮体系 */
-    .btn {
-      font-family: var(--sans);
-      font-size: 13px;
-      font-weight: 600;
-      padding: 8px 15px;
-      border-radius: 9px;
-      border: 1px solid var(--line);
-      background: var(--white);
-      color: var(--ink-strong);
-      cursor: pointer;
-      transition: all 0.14s ease;
-      white-space: nowrap;
-    }
-    .btn:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); }
-    .btn.primary {
-      background: var(--brand);
-      border-color: var(--brand);
-      color: #fff;
-    }
-    .btn.primary:hover:not(:disabled) { background: var(--brand-dark); border-color: var(--brand-dark); color: #fff; }
-    .btn.danger {
-      background: var(--white);
-      border-color: #f0b8c5;
-      color: var(--danger);
-    }
-    .btn.danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
-    .btn.ghost {
-      background: transparent;
-      border-color: transparent;
-      color: var(--muted);
-      font-weight: 500;
-      padding: 6px 10px;
-    }
-    .btn.ghost:hover:not(:disabled) { background: rgba(76, 79, 105, 0.06); color: var(--ink-strong); }
-    .btn.sm { font-size: 12.5px; padding: 6px 12px; }
-    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-
-    /* 主内容区 */
-    .content {
-      flex: 1;
-      overflow-y: auto;
-      padding: 24px 28px 36px;
-      max-width: 1020px;
-      width: 100%;
-      margin: 0 auto;
-      display: flex;
-      flex-direction: column;
-      gap: 22px;
-    }
-    .view { display: none; flex-direction: column; gap: 22px; }
-    .view.active { display: flex; }
-
-    .sec-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .sec-title {
-      font-size: 13.5px;
-      font-weight: 600;
-      color: var(--muted);
-      letter-spacing: 0.01em;
-    }
-    .sec-note { font-size: 12px; color: var(--muted-soft); }
-
-    /* 顶部演练控制条（紧凑单卡） */
-    .trigger-card {
-      background: var(--white);
-      border: 1px solid var(--line);
-      border-radius: 14px;
-      padding: 16px 18px;
-      box-shadow: var(--shadow-card);
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .trigger-row {
-      display: flex;
-      gap: 10px;
-      align-items: center;
-    }
-    .scenario-select {
-      flex: 1;
-      min-width: 0;
-      padding: 9px 12px;
-      border-radius: 9px;
-      border: 1px solid var(--line);
-      background: var(--surface);
-      color: var(--ink-strong);
-      font-family: var(--sans);
-      font-size: 13.5px;
-      font-weight: 500;
-      outline: none;
-      cursor: pointer;
-    }
-    .scenario-select:focus { border-color: var(--brand); background: var(--white); }
-    .scenario-desc {
-      font-size: 12.5px;
-      line-height: 1.55;
-      color: var(--muted);
-      padding-left: 2px;
-    }
-
-    /* 故障处置一体化面板（AI 诊断 + 人工审批合并为一卡，减少视觉割裂） */
-    #agent-stage:empty { display: none; }
-    .incident-card {
-      background: var(--white);
-      border: 1px solid var(--line);
-      border-radius: 14px;
-      box-shadow: var(--shadow-card);
-      overflow: hidden;
-    }
-    .incident-card.pending {
-      border-color: rgba(136, 57, 239, 0.38);
-      box-shadow: 0 4px 18px rgba(136, 57, 239, 0.07);
-    }
-    .diag-section {
-      padding: 18px 20px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .diag-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .diag-title {
-      font-size: 14px;
-      font-weight: 700;
-      color: var(--ink-strong);
-    }
-    .diag-summary {
-      font-size: 14px;
-      line-height: 1.7;
-      color: var(--ink-strong);
-    }
-    .runbook-bar {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: 12px;
-      color: var(--muted);
-      padding: 7px 11px;
-      border-radius: 8px;
-      background: var(--surface);
-      border: 1px solid var(--line-soft);
-    }
-    .runbook-bar.mcp { background: #f5f0fd; border-color: rgba(136, 57, 239, 0.18); color: var(--ink); }
-    .runbook-bar.degraded { background: var(--warn-soft); border-color: #eed09b; color: #8c5508; }
-    .runbook-tag {
-      font-weight: 600;
-      font-size: 11.5px;
-      white-space: nowrap;
-    }
-    .runbook-bar.mcp .runbook-tag { color: var(--brand); }
-    .runbook-bar.degraded .runbook-tag { color: var(--warn); }
-    .runbook-text { min-width: 0; flex: 1; }
-
-    .ttl-chip {
-      font-size: 11.5px;
-      font-family: var(--mono);
-      font-variant-numeric: tabular-nums;
-      color: var(--muted);
-      padding: 2px 8px;
-      border-radius: 99px;
-      background: var(--white);
-      border: 1px solid var(--line-soft);
-    }
-    .ttl-chip.soon { color: var(--danger); border-color: #f0b8c5; background: var(--danger-soft); }
-
-    .diff-strip {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-      font-size: 12px;
-      font-family: var(--mono);
-      padding: 6px 10px;
-      border-radius: 8px;
-      background: var(--white);
-      border: 1px solid var(--line-soft);
-      width: fit-content;
-    }
-    .diff-k { color: var(--muted); font-family: var(--sans); }
-    .diff-old { color: var(--muted); text-decoration: line-through; }
-    .diff-arrow { color: var(--brand); font-weight: 700; }
-    .diff-new { color: var(--ink-strong); font-weight: 700; }
-
-    .edit-args {
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .edit-args summary { cursor: pointer; user-select: none; }
-    .edit-args summary:hover { color: var(--brand); }
-    .args-editor {
-      width: 100%;
-      margin-top: 8px;
-      padding: 9px 11px;
-      border-radius: 8px;
-      border: 1px solid var(--line);
-      background: var(--white);
-      color: var(--ink-strong);
-      font-family: var(--mono);
-      font-size: 12px;
-      line-height: 1.5;
-      resize: vertical;
-      outline: none;
-    }
-    .args-editor:focus { border-color: var(--brand); }
-    .args-hint { font-size: 11.5px; color: var(--muted-soft); margin-top: 4px; }
-
-    .delta-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 14px;
-      margin-top: 6px;
-      padding-top: 6px;
-      border-top: 1px solid rgba(31, 138, 91, 0.18);
-      font-size: 12px;
-      font-family: var(--mono);
-      font-variant-numeric: tabular-nums;
-    }
-    .delta-item b { font-family: var(--sans); font-weight: 600; margin-right: 4px; }
-    .trace-toggle {
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .trace-toggle summary {
-      cursor: pointer;
-      user-select: none;
-    }
-    .trace-toggle summary:hover { color: var(--brand); }
-    .trace-list {
-      margin-top: 8px;
-      padding-left: 12px;
-      border-left: 2px solid var(--line-soft);
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .trace-step {
-      font-size: 12px;
-      line-height: 1.5;
-      color: var(--muted);
-    }
-    .trace-step b {
-      color: var(--ink-strong);
-      font-weight: 600;
-      margin-right: 6px;
-    }
-
-    /* 多 Agent 故障作战室协同面板 */
-    .warroom-box {
-      background: #f8f9fc;
-      border: 1px solid var(--line-soft);
-      border-radius: 10px;
-      padding: 12px 14px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .warroom-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    .warroom-title {
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--ink-strong);
-      letter-spacing: 0.01em;
-    }
-    .warroom-chips {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .wr-chip {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 8px;
-      border-radius: 99px;
-      background: var(--white);
-      border: 1px solid var(--line-soft);
-      color: var(--muted);
-      font-variant-numeric: tabular-nums;
-    }
-    .wr-chip.brand { color: var(--brand); background: #f5f0fd; border-color: rgba(136, 57, 239, 0.2); }
-    .wr-chip.debate { color: var(--danger); background: var(--danger-soft); border-color: #f0b8c5; }
-    .wr-chip.ok { color: #1f8a5b; background: #edf8f2; border-color: #bfe6d0; }
-    .warroom-feed {
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .wr-item {
-      background: var(--white);
-      border: 1px solid var(--line-soft);
-      border-left: 3px solid var(--line);
-      border-radius: 8px;
-      padding: 8px 11px;
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .wr-item.team-supervisor { border-left-color: #4c4f69; }
-    .wr-item.team-specialist { border-left-color: var(--brand); }
-    .wr-item.team-blue { border-left-color: #1e66f5; }
-    .wr-item.team-red { border-left-color: #1f8a5b; }
-    .wr-item.is-reject {
-      border-left-color: var(--danger);
-      background: #fff7f8;
-      border-color: #f3cbd4;
-      border-left-width: 3px;
-    }
-    .wr-item-head {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-      font-size: 11.5px;
-    }
-    .wr-role {
-      font-weight: 700;
-      color: var(--ink-strong);
-    }
-    .wr-item.team-specialist .wr-role { color: var(--brand); }
-    .wr-item.team-blue .wr-role { color: #1e66f5; }
-    .wr-item.is-reject .wr-role { color: var(--danger); }
-    .wr-tool {
-      font-family: var(--mono);
-      font-size: 10.5px;
-      color: var(--muted);
-      background: var(--bg);
-      padding: 1px 6px;
-      border-radius: 5px;
-    }
-    .wr-verdict {
-      margin-left: auto;
-      font-size: 10.5px;
-      font-weight: 700;
-      padding: 1px 7px;
-      border-radius: 99px;
-    }
-    .wr-verdict.revise, .wr-verdict.blocked_rbac { color: var(--danger); background: var(--danger-soft); }
-    .wr-verdict.pass, .wr-verdict.readonly_pass { color: #1f8a5b; background: #edf8f2; }
-    .wr-body {
-      font-size: 12.5px;
-      line-height: 1.55;
-      color: var(--ink);
-    }
-
-    /* 审批区（平滑衔接于诊断区下方） */
-    .approval-section {
-      border-top: 1px solid var(--line-soft);
-      background: #faf9fd;
-      padding: 16px 20px 18px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .approval-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-    }
-    .approval-label {
-      font-size: 12.5px;
-      font-weight: 600;
-      color: var(--brand);
-    }
-    .approval-action-text {
-      font-size: 14.5px;
-      font-weight: 700;
-      color: var(--ink-strong);
-      line-height: 1.5;
-    }
-    .approval-meta {
-      font-size: 12px;
-      color: var(--muted);
-      font-family: var(--mono);
-    }
-    .approval-actions {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      flex-wrap: wrap;
-      padding-top: 2px;
-    }
-    .approval-primary {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    .outcome-banner {
-      padding: 10px 13px;
-      border-radius: 9px;
-      font-size: 13px;
-      line-height: 1.6;
-    }
-    .outcome-banner.ok { background: var(--ok-soft); color: #16603e; }
-    .outcome-banner.err { background: var(--danger-soft); color: #9c0d2c; }
-
-    .raw-details {
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .raw-details summary { cursor: pointer; user-select: none; }
-    .raw-details summary:hover { color: var(--brand); }
-    .raw-details pre {
-      margin-top: 8px;
-      padding: 10px 12px;
-      border-radius: 8px;
-      background: var(--white);
-      border: 1px solid var(--line-soft);
-      font-family: var(--mono);
-      font-size: 11.5px;
-      overflow-x: auto;
-      color: var(--ink);
-    }
-
-    /* 状态徽标（正常态克制，异常态突出） */
-    .status-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 2px 9px;
-      border-radius: 99px;
-      font-size: 12px;
-      font-weight: 600;
-      white-space: nowrap;
-    }
-    .status-pill.healthy { background: var(--ok-soft); color: var(--ok); }
-    .status-pill.degraded { background: var(--warn-soft); color: var(--warn); }
-    .status-pill.critical { background: var(--danger-soft); color: var(--danger); }
-    .status-pill.brand { background: var(--brand-soft); color: var(--brand); }
-    .status-pill.muted { background: var(--bg); color: var(--muted); }
-
-    .status-quiet {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--muted);
-      white-space: nowrap;
-    }
-
-    /* 模拟集群：2x2 简洁服务卡 */
-    .cluster-block {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-    .svc-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 12px;
-    }
-    .svc-card {
-      background: var(--white);
-      border: 1px solid var(--line);
-      border-radius: 13px;
-      padding: 15px 17px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-      transition: border-color 0.2s ease, background 0.2s ease;
-    }
-    .svc-card.critical { border-color: #eb98ab; background: #fffafb; }
-    .svc-card.degraded { border-color: #e9c98d; background: #fffdf7; }
-
-    .svc-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-    }
-    .svc-id {
-      display: flex;
-      align-items: baseline;
-      gap: 7px;
-      min-width: 0;
-    }
-    .svc-cn { font-size: 14px; font-weight: 700; color: var(--ink-strong); }
-    .svc-en { font-size: 11.5px; font-family: var(--mono); color: var(--muted-soft); }
-
-    .svc-metrics {
-      display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 8px;
-    }
-    .metric-cell { display: flex; flex-direction: column; gap: 3px; }
-    .metric-k { font-size: 11px; color: var(--muted); }
-    .metric-v {
-      font-size: 13px;
-      font-family: var(--mono);
-      font-variant-numeric: tabular-nums;
-      font-weight: 600;
-      color: var(--ink-strong);
-    }
-    .metric-v.bad { color: var(--danger); font-weight: 700; }
-
-    .svc-foot {
-      font-size: 11.5px;
-      font-family: var(--mono);
-      color: var(--muted-soft);
-      display: flex;
-      gap: 8px;
-      flex-wrap: wrap;
-    }
-
-    /* 审批记录 / 操作审计：单容器细线列表（降噪去卡片堆叠） */
-    .record-panel {
-      background: var(--white);
-      border: 1px solid var(--line);
-      border-radius: 14px;
-      box-shadow: var(--shadow-card);
-      overflow: hidden;
-    }
-    .record-row {
-      padding: 13px 18px;
-      border-bottom: 1px solid var(--line-soft);
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-    .record-row:last-child { border-bottom: 0; }
-    .record-row summary {
-      list-style: none;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-    .record-row summary::-webkit-details-marker { display: none; }
-    .record-top {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
-      flex-wrap: wrap;
-    }
-    .record-title { font-size: 13.5px; font-weight: 600; color: var(--ink-strong); }
-    .record-sub { font-size: 12px; color: var(--muted); line-height: 1.5; }
-    .record-extra {
-      margin-top: 8px;
-      padding: 8px 10px;
-      border-radius: 8px;
-      background: var(--surface);
-      font-size: 12px;
-      font-family: var(--mono);
-      color: var(--muted);
-      line-height: 1.6;
-    }
-    .empty-state {
-      padding: 40px 20px;
-      text-align: center;
-      color: var(--muted);
-      font-size: 13px;
-    }
-
-    /* 响应式 */
-    @media (max-width: 900px) {
-      .shell { flex-direction: column; height: auto; min-height: 100vh; overflow: visible; padding: 0; }
-      .sidebar { width: 100%; padding: 12px 14px; gap: 10px; }
-      .nav { flex-direction: row; overflow-x: auto; }
-      .nav-btn { width: auto; white-space: nowrap; gap: 6px; }
-      .side-footer { margin-top: 0; padding-top: 10px; }
-      .main { border-radius: 0; border-left: 0; border-right: 0; }
-      .topbar { padding: 12px 16px; }
-      .content { padding: 16px 14px 28px; }
-      .trigger-row { flex-direction: column; align-items: stretch; }
-      .svc-grid { grid-template-columns: 1fr; }
-      .svc-metrics { grid-template-columns: repeat(2, 1fr); }
+    @media (max-width: 1040px) {
+      .workspace-split { grid-template-columns: 1fr; }
+      .pane-main { border-right: 0; border-bottom: 1px solid var(--line-soft); padding: 20px; }
+      .pane-inspector { padding: 20px; }
+    }
+    @media (max-width: 760px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line-soft); }
+      .parallel-grid { grid-template-columns: 1fr; }
+      .parallel-col + .parallel-col { border-left: 0; border-top: 1px solid var(--line-soft); padding-left: 0; }
+      .standby-steps { grid-template-columns: 1fr; }
+      .topbar { padding: 10px 16px; height: auto; flex-wrap: wrap; }
     }
   </style>
 </head>
 <body>
-  <div class="shell">
+  <div class="app">
     <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <img src="/logo.png" alt="值守">
+      <div>
+        <div class="brand">
+          <img class="brand-logo" src="/logo.png" alt="值守" />
+          <div>
+            <div class="brand-name">值守</div>
+            <div class="brand-sub">OpsCopilot</div>
+          </div>
         </div>
-        <div class="brand-title">
-          <span class="brand-name">值守</span>
-          <span class="brand-en">OpsCopilot</span>
-        </div>
+        <nav class="nav" id="nav">
+          <button class="nav-btn active" data-view="console" type="button">
+            <span>演练台</span>
+          </button>
+          <button class="nav-btn" data-view="approvals" type="button">
+            <span>审批记录</span>
+            <span class="nav-count" id="nav-badge-approvals"></span>
+          </button>
+          <button class="nav-btn" data-view="audit" type="button">
+            <span>操作审计</span>
+            <span class="nav-count" id="nav-badge-audit"></span>
+          </button>
+        </nav>
       </div>
 
-      <nav class="nav" id="nav">
-        <button class="nav-btn active" data-view="console" type="button">
-          <span>故障演练</span>
-        </button>
-        <button class="nav-btn" data-view="approvals" type="button">
-          <span>审批记录</span>
-          <span class="nav-count" id="nav-badge-approvals"></span>
-        </button>
-        <button class="nav-btn" data-view="audit" type="button">
-          <span>操作审计</span>
-          <span class="nav-count" id="nav-badge-audit"></span>
-        </button>
-      </nav>
-
-      <div class="side-footer">
+      <div class="side-foot">
         <button class="mcp-entry" id="btn-mcp-entry" type="button">
-          <span class="mcp-entry-left">
-            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6.5 9.5L9.5 6.5"/>
-              <path d="M8.5 4.5L10.2 2.8a2.1 2.1 0 0 1 3 3L11.5 7.5"/>
-              <path d="M7.5 11.5L5.8 13.2a2.1 2.1 0 0 1-3-3L4.5 8.5"/>
-            </svg>
-            <span>言据 MCP</span>
-          </span>
-          <span class="mcp-entry-state" id="mcp-entry-state">
-            <span class="dot off"></span>未连接
-          </span>
+          <span>言据 MCP</span>
+          <span class="mcp-entry-state" id="mcp-entry-state"><span class="dot off"></span>未连接</span>
         </button>
-
         <div class="role-block">
-          <div class="side-label">值班角色</div>
+          <label class="side-label" for="role-select">值班角色</label>
           <select class="role-select" id="role-select">
             <option value="sre">值班 SRE</option>
             <option value="intern">实习研发（只读）</option>
@@ -1003,46 +938,46 @@
 
     <main class="main">
       <header class="topbar">
-        <div class="topbar-left">
-          <span class="page-title" id="page-title">故障演练</span>
+        <div class="topbar-left" id="topbar-console-controls">
+          <span class="page-title" id="page-title">演练台</span>
+          <span class="top-sep" id="top-sep">/</span>
+          <select class="scenario-select" id="scenario-select" aria-label="选择故障剧本"></select>
+          <button class="btn primary" id="btn-run-scenario" type="button">模拟并排查</button>
+        </div>
+        <div class="topbar-right">
           <span class="cluster-indicator" id="cluster-indicator">
             <span class="dot healthy"></span>集群正常
           </span>
+          <button class="btn ghost" id="btn-reset" type="button">重置</button>
         </div>
-        <button class="btn sm" id="btn-reset" type="button">重置集群</button>
       </header>
 
-      <div class="content">
-        <!-- 视图一：故障演练 -->
-        <section class="view active" id="view-console">
-          <div class="trigger-card">
-            <div class="trigger-row">
-              <select class="scenario-select" id="scenario-select"></select>
-              <button class="btn primary" id="btn-run-scenario" type="button">模拟故障并排查</button>
+      <!-- 视图一：双栏细线演练台 -->
+      <section class="view active" id="view-console">
+        <div class="workspace-split">
+          <div class="pane-main" id="agent-stage"></div>
+          <aside class="pane-inspector">
+            <div class="inspector-sec" id="approval-pane"></div>
+            <div class="inspector-sec">
+              <div class="sec-kicker">
+                <span>模拟集群</span>
+                <span class="sec-kicker-meta">4 SERVICES</span>
+              </div>
+              <div class="svc-table" id="svc-grid"></div>
             </div>
-            <div class="scenario-desc" id="scenario-desc"></div>
-          </div>
+          </aside>
+        </div>
+      </section>
 
-          <div id="agent-stage"></div>
+      <!-- 视图二：审批记录 -->
+      <section class="view" id="view-approvals">
+        <div class="list-view-wrap" id="approvals-list"></div>
+      </section>
 
-          <div class="cluster-block">
-            <div class="sec-head">
-              <div class="sec-title">模拟集群</div>
-            </div>
-            <div class="svc-grid" id="svc-grid"></div>
-          </div>
-        </section>
-
-        <!-- 视图二：审批记录 -->
-        <section class="view" id="view-approvals">
-          <div class="record-panel" id="approvals-list"></div>
-        </section>
-
-        <!-- 视图三：操作审计 -->
-        <section class="view" id="view-audit">
-          <div class="record-panel" id="audit-list"></div>
-        </section>
-      </div>
+      <!-- 视图三：操作审计 -->
+      <section class="view" id="view-audit">
+        <div class="list-view-wrap" id="audit-list"></div>
+      </section>
     </main>
   </div>
 
@@ -1052,7 +987,7 @@
       <div class="modal-head">
         <div class="modal-title-wrap">
           <span class="modal-title" id="mcp-modal-title">言据 MCP 规范库</span>
-          <span class="status-pill muted" id="mcp-modal-pill">未连接</span>
+          <span class="apr-status-text muted" id="mcp-modal-pill">未连接</span>
         </div>
         <button class="modal-close" id="btn-mcp-close" type="button" aria-label="关闭">×</button>
       </div>
@@ -1070,16 +1005,16 @@
           <label class="field-label" for="mcp-token-input">访问口令（可选）</label>
           <input class="field-input" id="mcp-token-input" type="password" placeholder="若言据开启了访问口令保护，请在此填入">
         </div>
-        <div class="field-hint" id="mcp-endpoint-hint">连接后，AI 排查时将优先调用言据 MCP 的 <code>search_kb</code> 检索应急规范；断开或异常时自动回退内置规范。</div>
+        <div class="field-hint" id="mcp-endpoint-hint">连接后，变更与规范专家将优先调用言据 MCP 检索应急规范；断连时自动回退内置规范。</div>
       </div>
 
       <div id="mcp-feedback"></div>
 
       <div class="modal-actions">
-        <button class="btn ghost sm" id="btn-mcp-disconnect" type="button" style="display:none">断开连接</button>
+        <button class="btn ghost" id="btn-mcp-disconnect" type="button" style="display:none">断开</button>
         <div style="margin-left:auto;display:flex;gap:8px">
-          <button class="btn sm" id="btn-mcp-cancel" type="button">取消</button>
-          <button class="btn primary sm" id="btn-mcp-connect" type="button">连接并测试</button>
+          <button class="btn" id="btn-mcp-cancel" type="button">取消</button>
+          <button class="btn primary" id="btn-mcp-connect" type="button">连接并测试</button>
         </div>
       </div>
     </div>
@@ -1087,7 +1022,7 @@
 
   <script>
     const VIEW_TITLES = {
-      console: '故障演练',
+      console: '演练台',
       approvals: '审批记录',
       audit: '操作审计',
     };
@@ -1103,11 +1038,11 @@
       critical: { label: '故障', cls: 'critical' },
     };
     const APR_STATUS_CN = {
-      pending: { label: '等待审批', cls: 'degraded' },
-      executed: { label: '已执行修复', cls: 'healthy' },
-      rejected: { label: '已拒绝', cls: 'critical' },
-      expired_version: { label: '版本冲突拦截', cls: 'critical' },
-      expired_timeout: { label: '审批已超时', cls: 'critical' },
+      pending: { label: '等待审批', cls: 'pending' },
+      executed: { label: '已执行修复', cls: 'executed' },
+      rejected: { label: '已拒绝', cls: 'rejected' },
+      expired_version: { label: '版本冲突拦截', cls: 'expired_version' },
+      expired_timeout: { label: '审批已超时', cls: 'expired_timeout' },
       failed: { label: '已作废', cls: 'muted' },
     };
     const TOOL_CN = {
@@ -1124,17 +1059,9 @@
       blackboard_merge: '共享黑板融合',
       proposer_agent: '蓝方止血提案',
       red_team_agent: '安全红队审查',
-      diagnose: '只读排查',
-      plan_action: '根因与方案',
       approval_gate: '人工审批',
       execute_action: '执行与复检',
       finish_readonly: '只读归档',
-    };
-    const WR_VERDICT_CN = {
-      revise: '红队驳回 · 打回修正',
-      blocked_rbac: '红队拦截 · RBAC 越权',
-      pass: '红队放行 · 进审批',
-      readonly_pass: '红队放行 · 只读结案',
     };
     const EVENT_CN = {
       fault_injected: '注入模拟故障',
@@ -1187,9 +1114,9 @@
     function fmtActionDetail(tool, args) {
       const a = args || {};
       const s = svcName(a.service);
-      if (tool === 'rollback_release') return `将「${s}」回滚至 ${a.target_version || ''}`;
-      if (tool === 'set_rate_limit') return `将「${s}」限流调整为 ${a.max_qps || ''} QPS`;
-      if (tool === 'restart_service') return `对「${s}」执行滚动重启`;
+      if (tool === 'rollback_release') return `回滚「${s}」至 ${a.target_version || ''}`;
+      if (tool === 'set_rate_limit') return `调整「${s}」限流至 ${a.max_qps || ''} QPS`;
+      if (tool === 'restart_service') return `滚动重启「${s}」`;
       return TOOL_CN[tool] || tool;
     }
 
@@ -1207,110 +1134,58 @@
     function updateRoleHint() {
       const role = $('#role-select').value;
       const info = state.roles[role];
-      const total = info ? info.tools.length : 0;
-      const writes = info ? info.tools.filter(t => t.risk === 'write').length : 0;
-      $('#role-hint').textContent = writes > 0
-        ? `${total} 个工具 · 含 ${writes} 个审批写操作`
-        : `${total} 个只读工具 · 写操作已隐藏`;
+      const tools = (info && info.tools) || [];
+      const total = tools.length;
+      const writes = tools.filter(t => t.risk === 'high' || t.requires_approval || t.category === 'write').length;
+      $('#role-hint').textContent = (info && info.can_approve)
+        ? `可见 ${total} 个工具（含 ${writes || 3} 项受控写操作）`
+        : `仅只读排查（${total} 个工具）· 写工具已裁剪`;
     }
 
     function renderServices(snap) {
-      state.services = snap.services || {};
-      const list = Object.values(state.services);
-      const badCount = list.filter(s => s.status !== 'healthy').length;
-      const ind = $('#cluster-indicator');
-      if (badCount > 0) {
-        ind.className = 'cluster-indicator bad';
-        ind.innerHTML = `<span class="dot critical"></span>${badCount} 项异常`;
-      } else {
-        ind.className = 'cluster-indicator';
-        ind.innerHTML = `<span class="dot healthy"></span>集群正常`;
-      }
+      const svcs = (snap && snap.services) || {};
+      state.services = svcs;
+      const names = ['gateway-api', 'payment-service', 'order-service', 'search-service'];
+      let badCount = 0;
 
-      const grid = $('#svc-grid');
-      grid.innerHTML = list.map(s => {
-        const st = SVC_STATUS_CN[s.status] || SVC_STATUS_CN.healthy;
-        const errBad = Number(s.error_rate_pct) >= 5;
-        const p99Bad = Number(s.p99_ms) >= 500;
-        const cpuBad = Number(s.cpu_pct) >= 85;
-        const dbBad = Number(s.db_conn_pct) >= 85;
-        const statusHtml = st.cls === 'healthy'
-          ? `<span class="status-quiet"><span class="dot healthy"></span>正常</span>`
-          : `<span class="status-pill ${st.cls}"><span class="dot ${st.cls}"></span>${st.label}</span>`;
+      const html = names.map(name => {
+        const s = svcs[name];
+        if (!s) return '';
+        if (s.status !== 'healthy') badCount++;
+        const st = SVC_STATUS_CN[s.status] || { label: s.status, cls: 'healthy' };
         return `
-          <div class="svc-card ${st.cls}">
-            <div class="svc-top">
-              <div class="svc-id">
-                <span class="svc-cn">${esc(svcName(s.name))}</span>
-                <span class="svc-en">${esc(s.name)}</span>
-              </div>
-              ${statusHtml}
+          <div class="svc-row">
+            <div class="svc-row-top">
+              <span class="svc-row-name">
+                <span class="dot ${st.cls}"></span>
+                <span>${esc(svcName(name))}</span>
+              </span>
+              <span class="svc-row-err ${st.cls}">${Number(s.error_rate_pct).toFixed(1)}%</span>
             </div>
-            <div class="svc-metrics">
-              <div class="metric-cell"><span class="metric-k">错误率</span><span class="metric-v ${errBad ? 'bad' : ''}">${s.error_rate_pct}%</span></div>
-              <div class="metric-cell"><span class="metric-k">P99</span><span class="metric-v ${p99Bad ? 'bad' : ''}">${s.p99_ms}ms</span></div>
-              <div class="metric-cell"><span class="metric-k">QPS</span><span class="metric-v">${s.qps}</span></div>
-              <div class="metric-cell"><span class="metric-k">CPU / 连接池</span><span class="metric-v ${(cpuBad || dbBad) ? 'bad' : ''}">${Math.round(s.cpu_pct)}% / ${Math.round(s.db_conn_pct)}%</span></div>
-            </div>
-            <div class="svc-foot">
-              <span>${esc(s.current_version)}</span>
-              <span>·</span>
-              <span>锁 #${s.config_version}</span>
-              <span>·</span>
-              <span>限流 ${s.rate_limit_qps || '未设'}</span>
+            <div class="svc-row-sub">
+              <span>${esc(name)} · ${esc(s.current_version)}</span>
+              <span>P99 ${s.p99_ms}ms · #${s.config_version}</span>
             </div>
           </div>`;
       }).join('');
-    }
 
-    function summarizeOutcome(res) {
-      if (!res || !Object.keys(res).length) return null;
-      if (res.ok && res.idempotent_replay) {
-        return { cls: 'ok', text: '命中幂等锁：重复提交已直接返回首次结果，未重复改动服务。' };
+      $('#svc-grid').innerHTML = html;
+      const ind = $('#cluster-indicator');
+      if (badCount === 0) {
+        ind.innerHTML = `<span class="dot healthy"></span>集群正常`;
+      } else {
+        ind.innerHTML = `<span class="dot critical"></span>${badCount} 项异常`;
       }
-      if (res.ok && res.mode === 'readonly') {
-        return { cls: 'ok', text: '已完成只读诊断归档，未发起写操作。' };
-      }
-      if (res.ok && res.post_verification) {
-        const pv = res.post_verification;
-        const pre = res.pre_verification || null;
-        const st = (SVC_STATUS_CN[pv.status] || {}).label || pv.status;
-        return {
-          cls: 'ok',
-          text: `已执行修复并复检：${svcName(pv.service)}恢复「${st}」（错误率 ${pv.error_rate_pct}%，P99 ${pv.p99_ms}ms）。`,
-          pre,
-          post: pv,
-        };
-      }
-      if (res.code === 'version_conflict') {
-        return { cls: 'err', text: `版本冲突已拦截：审批锁定 #${res.expected_version}，线上已变更为 #${res.live_version}。` };
-      }
-      if (res.code === 'invalid_args') {
-        return { cls: 'err', text: `参数闸门拦截：${res.message || '参数不合法'}（审批单仍为待审，改正后可重试）。` };
-      }
-      if (res.code === 'approval_expired') {
-        return { cls: 'err', text: res.message || '审批单已超过有效期并自动作废。' };
-      }
-      if (res.code === 'rbac_denied') {
-        return { cls: 'err', text: '权限不足：当前角色无权批准或执行高危变更。' };
-      }
-      if (res.code === 'rejected') {
-        return { cls: 'err', text: '已拒绝本次变更，线上服务保持原状。' };
-      }
-      return { cls: res.ok ? 'ok' : 'err', text: res.message || '操作已处理。' };
     }
 
     function fmtTtlRemaining(iso) {
       if (!iso) return null;
-      const diffSec = Math.floor((new Date(iso).getTime() - Date.now()) / 1000);
-      if (Number.isNaN(diffSec)) return null;
-      if (diffSec <= 0) return { text: '已超时', soon: true };
-      const m = Math.floor(diffSec / 60);
-      const s = diffSec % 60;
-      return {
-        text: `剩余 ${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`,
-        soon: diffSec <= 120,
-      };
+      const diff = Math.floor((new Date(iso).getTime() - Date.now()) / 1000);
+      if (Number.isNaN(diff)) return null;
+      if (diff <= 0) return { text: '已超时', soon: true };
+      const m = Math.floor(diff / 60);
+      const s = diff % 60;
+      return { text: `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`, soon: diff <= 60 };
     }
 
     function startTtlTicker(expiresAt) {
@@ -1329,7 +1204,7 @@
         const info = fmtTtlRemaining(expiresAt);
         if (!info) return;
         el.textContent = info.text;
-        el.classList.toggle('soon', info.soon);
+        el.classList.toggle('ttl-soon', info.soon);
       };
       tick();
       state.ttlTimer = setInterval(tick, 1000);
@@ -1340,244 +1215,291 @@
       const metricsMap = (inc && inc.evidence && inc.evidence.metrics) || {};
       const snap = metricsMap[apr.service] || state.services[apr.service] || {};
       if (apr.tool_name === 'rollback_release') {
-        const curV = snap.current_version || '当前版本';
-        const tgtV = a.target_version || '-';
-        return `<div class="diff-strip"><span class="diff-k">版本变更</span><span class="diff-old">${esc(curV)}</span><span class="diff-arrow">→</span><span class="diff-new">${esc(tgtV)}</span></div>`;
+        return `<div class="diff-line"><span class="diff-k">版本变更</span><span class="diff-v"><span class="diff-old">${esc(snap.current_version || '当前')}</span><span>→</span><span class="diff-new">${esc(a.target_version || '-')}</span></span></div>`;
       }
       if (apr.tool_name === 'set_rate_limit') {
-        const curQ = snap.rate_limit_qps ? `${snap.rate_limit_qps} QPS` : '未设限流';
-        const tgtQ = `${a.max_qps || '-'} QPS`;
-        return `<div class="diff-strip"><span class="diff-k">限流阈值</span><span class="diff-old">${esc(curQ)}</span><span class="diff-arrow">→</span><span class="diff-new">${esc(tgtQ)}</span></div>`;
+        const curQ = snap.rate_limit_qps ? `${snap.rate_limit_qps} QPS` : '无限流';
+        return `<div class="diff-line"><span class="diff-k">限流阈值</span><span class="diff-v"><span class="diff-old">${esc(curQ)}</span><span>→</span><span class="diff-new">${esc(a.max_qps || '-')} QPS</span></span></div>`;
       }
       if (apr.tool_name === 'restart_service') {
-        const stLabel = (SVC_STATUS_CN[snap.status] || {}).label || '异常';
-        return `<div class="diff-strip"><span class="diff-k">实例状态</span><span class="diff-old">${esc(stLabel)}</span><span class="diff-arrow">→</span><span class="diff-new">滚动重启释放资源</span></div>`;
+        return `<div class="diff-line"><span class="diff-k">实例动作</span><span class="diff-v"><span class="diff-old">异常</span><span>→</span><span class="diff-new">滚动重启</span></span></div>`;
       }
       return '';
     }
 
-    function buildWarRoomHtml(inc) {
-      const wr = inc && inc.evidence && inc.evidence.war_room;
-      if (!wr || !Array.isArray(wr.messages) || !wr.messages.length) return '';
-      const dispatched = wr.dispatched_agents || wr.dispatched || [];
-      const pStats = (inc.evidence && inc.evidence.parallel_stats) || {};
-      const debateRounds = wr.debate_rounds || 0;
-      const dispatchChip = dispatched.length === 1
-        ? `<span class="wr-chip ok">快速通道 · 1 路专家</span>`
-        : `<span class="wr-chip brand">并行扇出 · ${dispatched.length} 路专家</span>`;
-      const speedChip = (pStats.agents_dispatched > 1 && pStats.serial_est_ms != null)
-        ? `<span class="wr-chip">串行 ${pStats.serial_est_ms}ms → 并行 ${pStats.parallel_actual_ms}ms</span>`
-        : '';
-      const debateChip = debateRounds > 0
-        ? `<span class="wr-chip debate">红蓝对抗纠偏 ${debateRounds} 轮</span>`
-        : `<span class="wr-chip ok">红队审查通过</span>`;
+    function summarizeOutcome(res) {
+      if (!res) return null;
+      if (res.idempotent_replay) return { cls: 'ok', text: `命中幂等键（${res.idempotency_key || '-'}），已重放历史回执，未重复变更。` };
+      if (res.ok && res.post_metrics) {
+        const before = res.pre_metrics || {};
+        const after = res.post_metrics || {};
+        const lines = [];
+        if (before.error_rate_pct != null && after.error_rate_pct != null) {
+          lines.push(`5xx  ${Number(before.error_rate_pct).toFixed(1)}% → ${Number(after.error_rate_pct).toFixed(1)}%`);
+        }
+        if (before.p99_ms != null && after.p99_ms != null) {
+          lines.push(`P99  ${before.p99_ms}ms → ${after.p99_ms}ms`);
+        }
+        if (before.current_version && after.current_version && before.current_version !== after.current_version) {
+          lines.push(`VER  ${before.current_version} → ${after.current_version}`);
+        }
+        return { cls: 'ok', text: res.message || '受控变更已执行并通过健康复检。', delta: lines };
+      }
+      if (res.code === 'version_conflict') return { cls: 'err', text: `版本冲突硬拦截：审批锁定 #${res.expected_version}，线上已漂移至 #${res.actual_version}。` };
+      if (res.code === 'approval_expired') return { cls: 'err', text: '审批单已超过有效期，系统已拒绝执行并自动作废。' };
+      if (res.code === 'rbac_denied') return { cls: 'err', text: res.message || '权限不足：当前角色无权批准写操作。' };
+      if (res.code === 'invalid_args') return { cls: 'err', text: `参数校验拦截：${res.message || '参数不在安全边界内'}` };
+      if (res.code === 'rejected') return { cls: 'err', text: '已人工拒绝变更，集群状态未改动。' };
+      if (res.message) return { cls: res.ok ? 'ok' : 'err', text: res.message };
+      return null;
+    }
 
-      const itemsHtml = wr.messages.map(m => {
-        const isReject = m.verdict === 'revise' || m.verdict === 'blocked_rbac';
-        const teamCls = `team-${m.team || 'system'}${isReject ? ' is-reject' : ''}`;
-        const toolsHtml = (m.tools_used || []).map(t => `<span class="wr-tool">${esc(t)}</span>`).join('');
-        const vLabel = m.verdict && WR_VERDICT_CN[m.verdict]
-          ? `<span class="wr-verdict ${esc(m.verdict)}">${esc(WR_VERDICT_CN[m.verdict])}</span>`
-          : '';
-        return `
-          <div class="wr-item ${teamCls}">
-            <div class="wr-item-head">
-              <span class="wr-role">${esc(m.agent_name || m.agent_id)}</span>
-              ${toolsHtml}
-              ${vLabel}
+    function renderStandby() {
+      const cur = state.scenarios.find(s => s.id === $('#scenario-select').value);
+      $('#agent-stage').innerHTML = `
+        <div class="standby-block">
+          <div class="standby-kicker">MULTI-AGENT WAR ROOM</div>
+          <h1 class="standby-title">${esc(cur ? cur.title : '多 Agent 故障作战室')}</h1>
+          <p class="standby-desc">${esc(cur ? cur.description : '从顶部选择故障剧本并点击「模拟并排查」，指挥官将按案情动态扇出只读专家、经安全红队审查后挂起人工审批。')}</p>
+          <div class="standby-steps">
+            <div>
+              <div class="standby-step-n">01</div>
+              <div class="standby-step-t">并行扇出取证</div>
+              <div class="standby-step-d">指挥官按案情动态点将，观测 / 变更 / 拓扑三路并行写入共享黑板。</div>
             </div>
-            <div class="wr-body">${esc(m.content || '')}</div>
-          </div>`;
-      }).join('');
-
-      return `
-        <div class="warroom-box" id="warroom-panel">
-          <div class="warroom-head">
-            <span class="warroom-title">多 Agent 故障作战室协同</span>
-            <div class="warroom-chips">${dispatchChip}${speedChip}${debateChip}</div>
+            <div>
+              <div class="standby-step-n">02</div>
+              <div class="standby-step-t">红蓝对抗纠偏</div>
+              <div class="standby-step-d">安全红队独立质询止血方案，拦截级联误杀与 RBAC 越权。</div>
+            </div>
+            <div>
+              <div class="standby-step-n">03</div>
+              <div class="standby-step-t">受控审批执行</div>
+              <div class="standby-step-d">仅执行层持有写工具，强制挂起审批、校验 ETag 与幂等键。</div>
+            </div>
           </div>
-          <div class="warroom-feed">${itemsHtml}</div>
+        </div>`;
+      $('#approval-pane').innerHTML = `
+        <div class="sec-kicker">
+          <span>人工审批</span>
+          <span class="sec-kicker-meta">STANDBY</span>
+        </div>
+        <div style="font-size:12.5px;color:var(--muted);line-height:1.6;">
+          高危写操作不会自动执行。运行故障演练后，经红队审查放行的变更将在此挂起等待批准。
         </div>`;
     }
 
-    function buildRunbookHtml(inc) {
-      const rb = inc && inc.evidence && inc.evidence.runbook;
-      if (!rb) return '';
-      if (rb.source === 'yanju-mcp') {
-        const title = rb.title || '言据应急规范';
-        const ms = rb.latency_ms != null ? ` · ${rb.latency_ms}ms` : '';
-        return `<div class="runbook-bar mcp" id="runbook-evidence"><span class="runbook-tag">规范依据 · 言据 MCP</span><span class="runbook-text">${esc(title)}${esc(ms)}</span></div>`;
-      }
-      if (rb.degraded) {
-        return `<div class="runbook-bar degraded" id="runbook-evidence"><span class="runbook-tag">规范已降级 · 内置规范</span><span class="runbook-text">${esc(rb.title || '内置规范')}（${esc(rb.degrade_reason || 'MCP 不可用')}）</span></div>`;
-      }
-      return `<div class="runbook-bar" id="runbook-evidence"><span class="runbook-tag">规范依据 · 内置</span><span class="runbook-text">${esc(rb.title || '内置应急规范')}</span></div>`;
-    }
-
     function renderStage() {
-      const box = $('#agent-stage');
-      const inc = state.incident;
-      const apr = state.approval;
       if (state.ttlTimer) {
         clearInterval(state.ttlTimer);
         state.ttlTimer = null;
       }
+      const inc = state.incident;
+      const apr = state.approval;
       if (!inc) {
-        box.innerHTML = '';
+        renderStandby();
         return;
       }
 
-      const isPending = apr && apr.status === 'pending';
-      const card = document.createElement('div');
-      card.className = 'incident-card' + (isPending ? ' pending' : '');
+      const wr = (inc.evidence && inc.evidence.war_room) || {};
+      const msgs = wr.messages || [];
+      const dispatched = wr.dispatched_agents || [];
+      const pStats = (inc.evidence && inc.evidence.parallel_stats) || {};
+      const debateRounds = wr.debate_rounds || 0;
+
+      const cmdMsg = msgs.find(m => m.agent_id === 'commander');
+      const specMsgs = msgs.filter(m => m.team === 'specialist');
+      const debateMsgs = msgs.filter(m => m.team === 'blue' || m.team === 'red');
+
+      // 规范依据单行
+      const rb = inc.evidence && inc.evidence.runbook;
+      let rbHtml = '';
+      if (rb) {
+        if (rb.source === 'yanju-mcp') {
+          rbHtml = `<div class="runbook-line mcp"><b>言据 MCP</b><span>《${esc(rb.title || '应急规范')}》${rb.latency_ms != null ? ` · ${rb.latency_ms}ms` : ''}</span></div>`;
+        } else if (rb.degraded) {
+          rbHtml = `<div class="runbook-line degraded"><b>规范已降级</b><span>${esc(rb.title || '内置规范')}（${esc(rb.degrade_reason || 'MCP 不可用')}）</span></div>`;
+        } else {
+          rbHtml = `<div class="runbook-line"><b>规范依据</b><span>${esc(rb.title || '内置应急规范')}</span></div>`;
+        }
+      }
+
+      // 并行统计元信息
+      const speedText = pStats.agents_dispatched > 1 && pStats.serial_est_ms != null
+        ? `${pStats.agents_dispatched} 路并行（串行 ${pStats.serial_est_ms}ms → 并行 ${pStats.parallel_actual_ms}ms）`
+        : '快速通道（1 路观测专家）';
+      const debateMeta = debateRounds > 0 ? ` · 红蓝纠偏 ${debateRounds} 轮` : '';
+
+      // 3 路并行专家列
+      const parallelHtml = specMsgs.length ? `
+        <div>
+          <div class="sec-kicker" style="margin-bottom:10px;">
+            <span>并行专家取证</span>
+            <span class="sec-kicker-meta">${esc(speedText)}</span>
+          </div>
+          <div class="parallel-grid ${specMsgs.length === 1 ? 'single' : ''}">
+            ${specMsgs.map((m, idx) => `
+              <div class="parallel-col">
+                <div class="sp-head">
+                  <span class="sp-name"><span class="sp-idx">0${idx + 1}</span>${esc(m.agent_name)}</span>
+                </div>
+                <div class="sp-tools">${esc((m.tools_used || []).join(' · '))}</div>
+                <div class="sp-body">${esc(m.content)}</div>
+              </div>`).join('')}
+          </div>
+        </div>` : '';
+
+      // 红蓝对抗审查流
+      let proposeIdx = 0;
+      const debateHtml = debateMsgs.length ? `
+        <div class="debate-block">
+          <div class="sec-kicker">
+            <span>红蓝对抗审查</span>
+            <span class="sec-kicker-meta">${debateRounds > 0 ? `REVISED ×${debateRounds}` : 'VERIFIED'}</span>
+          </div>
+          <div class="debate-list">
+            ${debateMsgs.map(m => {
+              let tag = 'NOTE';
+              let cls = '';
+              if (m.team === 'blue') {
+                proposeIdx += 1;
+                tag = `BLUE R${proposeIdx}`;
+                cls = 'propose';
+              } else if (m.verdict === 'revise') {
+                tag = 'REJECT';
+                cls = 'reject';
+              } else if (m.verdict === 'blocked_rbac') {
+                tag = 'BLOCKED';
+                cls = 'reject';
+              } else {
+                tag = 'PASS';
+                cls = 'pass';
+              }
+              return `
+                <div class="debate-row">
+                  <span class="debate-tag ${cls}">${tag}</span>
+                  <div class="debate-body">${esc(m.content)}</div>
+                </div>`;
+            }).join('')}
+          </div>
+        </div>` : '';
 
       const timeline = inc.timeline || [];
       const traceHtml = timeline.length ? `
         <details class="trace-toggle">
-          <summary>查看排查过程（${timeline.length} 步）</summary>
+          <summary>查看状态图执行轨迹（${timeline.length} 步）</summary>
           <div class="trace-list">
             ${timeline.map(t => `<div class="trace-step"><b>${esc(NODE_CN[t.node] || t.node)}</b>${esc(t.summary)}</div>`).join('')}
           </div>
         </details>` : '';
 
-      const diagSec = document.createElement('div');
-      diagSec.className = 'diag-section';
-      diagSec.innerHTML = `
-        <div class="diag-head">
-          <span class="diag-title">作战室研判结论</span>
-          <span class="status-pill brand">根因 · ${esc(svcName(inc.root_service))}</span>
+      $('#agent-stage').innerHTML = `
+        <div class="conclusion-block">
+          <div class="conclusion-meta">
+            <span class="mono-id">${esc(inc.id)}</span>
+            <span>·</span>
+            <span>根因锁定 <b>${esc(svcName(inc.root_service))}</b> (${esc(inc.root_service)})</span>
+            <span>·</span>
+            <span class="mono-id">${esc(dispatched.length)} 路专家${esc(debateMeta)}</span>
+          </div>
+          <h1 class="conclusion-title">${esc(inc.proposed_action === 'none' ? '无需线上变更 · 只读结案' : fmtActionDetail(inc.proposed_action, inc.proposed_args))}</h1>
+          <p class="conclusion-text">${esc(inc.diagnosis)}</p>
+          ${rbHtml}
         </div>
-        <div class="diag-summary">${esc(inc.diagnosis)}</div>
-        ${buildRunbookHtml(inc)}
-        ${buildWarRoomHtml(inc)}
-        ${traceHtml}`;
-      card.appendChild(diagSec);
+        ${cmdMsg ? `<div class="commander-line"><div class="sec-kicker"><span>指挥官分诊</span><span class="sec-kicker-meta">SUPERVISOR</span></div><div class="commander-text">${esc(cmdMsg.content)}</div></div>` : ''}
+        ${parallelHtml}
+        ${debateHtml}
+        ${traceHtml}
+      `;
 
+      // 右侧审批面板
+      const aprPane = $('#approval-pane');
       if (apr) {
+        const isPending = apr.status === 'pending';
         const st = APR_STATUS_CN[apr.status] || { label: apr.status, cls: 'muted' };
-        const aprSec = document.createElement('div');
-        aprSec.className = 'approval-section';
-
-        const ttlHtml = (isPending && apr.expires_at)
-          ? `<span class="ttl-chip" id="apr-ttl"></span>`
-          : '';
-
         const argsJson = state.editedArgsDraft != null
           ? state.editedArgsDraft
           : JSON.stringify(apr.tool_args || {}, null, 2);
-
-        const editArgsHtml = isPending ? `
-          <details class="edit-args" id="edit-args-details" ${state.editArgsOpen ? 'open' : ''}>
-            <summary>修改参数（可选）</summary>
-            <textarea class="args-editor" id="apr-args" rows="4" spellcheck="false">${esc(argsJson)}</textarea>
-            <div class="args-hint">参数闸门校验：不可修改目标服务，版本与限流阈值须在合法范围内。</div>
-          </details>` : '';
-
-        let actionsHtml = '';
-        if (isPending) {
-          actionsHtml = `
-            <div class="approval-actions">
-              <div class="approval-primary">
-                <button class="btn primary" id="btn-approve" type="button">批准并执行</button>
-                <button class="btn danger" id="btn-reject" type="button">拒绝</button>
-              </div>
-              <button class="btn ghost sm" id="btn-bump" type="button">模拟配置漂移</button>
-            </div>`;
-        } else if (apr.status === 'executed') {
-          actionsHtml = `
-            <div class="approval-actions">
-              <button class="btn sm" id="btn-replay" type="button">测试重复提交（幂等）</button>
-            </div>`;
-        }
-
-        aprSec.innerHTML = `
-          <div class="approval-head">
-            <span class="approval-label">${isPending ? '高危操作 · 等待审批' : '高危操作审批'}</span>
-            <div style="display:flex;align-items:center;gap:6px">
-              ${ttlHtml}
-              <span class="status-pill ${st.cls}">${st.label}</span>
-            </div>
-          </div>
-          <div class="approval-action-text">${esc(fmtActionDetail(apr.tool_name, apr.tool_args))}</div>
-          ${buildActionDiffHtml(apr, inc)}
-          <div class="approval-meta">${esc(apr.service)} · 锁 #${apr.expected_version} · ${esc(TOOL_CN[apr.tool_name] || apr.tool_name)}</div>
-          ${editArgsHtml}
-          ${actionsHtml}`;
-
         const outcome = summarizeOutcome(state.lastResult);
-        if (outcome) {
-          const banner = document.createElement('div');
-          banner.className = 'outcome-banner ' + outcome.cls;
-          banner.textContent = outcome.text;
-          if (outcome.pre && outcome.post) {
-            const preSt = (SVC_STATUS_CN[outcome.pre.status] || {}).label || outcome.pre.status;
-            const postSt = (SVC_STATUS_CN[outcome.post.status] || {}).label || outcome.post.status;
-            const delta = document.createElement('div');
-            delta.className = 'delta-row';
-            delta.innerHTML = `
-              <span class="delta-item"><b>错误率</b>${esc(outcome.pre.error_rate_pct)}% → ${esc(outcome.post.error_rate_pct)}%</span>
-              <span class="delta-item"><b>P99</b>${esc(outcome.pre.p99_ms)}ms → ${esc(outcome.post.p99_ms)}ms</span>
-              <span class="delta-item"><b>状态</b>${esc(preSt)} → ${esc(postSt)}</span>`;
-            banner.appendChild(delta);
-          }
-          aprSec.appendChild(banner);
-        }
-        if (state.lastResult && Object.keys(state.lastResult).length) {
-          const det = document.createElement('details');
-          det.className = 'raw-details';
-          det.innerHTML = `<summary>技术回执（${esc(apr.idempotency_key)}）</summary><pre>${esc(JSON.stringify(state.lastResult, null, 2))}</pre>`;
-          aprSec.appendChild(det);
-        }
 
-        const editDet = aprSec.querySelector('#edit-args-details');
-        if (editDet) {
-          editDet.addEventListener('toggle', () => { state.editArgsOpen = editDet.open; });
-        }
-        const argsTa = aprSec.querySelector('#apr-args');
-        if (argsTa) {
-          argsTa.addEventListener('input', () => { state.editedArgsDraft = argsTa.value; });
-        }
+        aprPane.innerHTML = `
+          <div class="sec-kicker">
+            <span>人工审批</span>
+            <span class="apr-status-text ${st.cls}">${esc(st.label)}</span>
+          </div>
+          <div class="apr-title">${esc(fmtActionDetail(apr.tool_name, apr.tool_args))}</div>
+          ${buildActionDiffHtml(apr, inc)}
+          <div class="apr-meta-grid">
+            <div>服务 <span>${esc(apr.service)}</span></div>
+            <div>配置锁 <span>#${apr.expected_version}</span></div>
+            <div>单号 <span>${esc(apr.id)}</span></div>
+            ${isPending && apr.expires_at ? `<div>剩余 <span id="apr-ttl">--:--</span></div>` : `<div>角色 <span>${esc(ROLE_CN[inc.actor_role] || inc.actor_role)}</span></div>`}
+          </div>
+          ${isPending ? `
+            <details class="edit-args" id="edit-args-details" ${state.editArgsOpen ? 'open' : ''}>
+              <summary>修改参数（可选）</summary>
+              <textarea class="args-editor" id="apr-args" rows="4" spellcheck="false">${esc(argsJson)}</textarea>
+              <div class="args-hint">受参数闸门保护：禁止篡改目标服务或越界阈值。</div>
+            </details>
+            <div class="apr-actions">
+              <button class="btn primary" id="btn-approve" type="button">批准并执行</button>
+              <button class="btn danger" id="btn-reject" type="button">拒绝</button>
+            </div>
+            <div class="apr-sub-actions">
+              <button class="btn ghost" id="btn-bump" type="button" style="padding-left:0">模拟外部配置漂移（测 ETag 拦截）</button>
+            </div>
+          ` : ''}
+          ${apr.status === 'executed' ? `
+            <div class="apr-sub-actions">
+              <button class="btn" id="btn-replay" type="button" style="width:100%">测试重复提交（验证幂等重放）</button>
+            </div>
+          ` : ''}
+          ${outcome ? `
+            <div class="outcome-note ${outcome.cls}">
+              <div>${esc(outcome.text)}</div>
+              ${outcome.delta && outcome.delta.length ? `<div class="delta-list">${outcome.delta.map(d => `<div>${esc(d)}</div>`).join('')}</div>` : ''}
+            </div>
+          ` : ''}
+        `;
 
-        const btnApprove = aprSec.querySelector('#btn-approve');
-        if (btnApprove) btnApprove.addEventListener('click', () => handleDecide('approve'));
-        const btnReject = aprSec.querySelector('#btn-reject');
-        if (btnReject) btnReject.addEventListener('click', () => handleDecide('reject'));
-        const btnBump = aprSec.querySelector('#btn-bump');
-        if (btnBump) {
-          btnBump.addEventListener('click', async () => {
-            const r = await api('/sandbox/bump-version', {
+        if (isPending) {
+          const det = aprPane.querySelector('#edit-args-details');
+          if (det) det.addEventListener('toggle', () => { state.editArgsOpen = det.open; });
+          const ta = aprPane.querySelector('#apr-args');
+          if (ta) ta.addEventListener('input', () => { state.editedArgsDraft = ta.value; });
+          aprPane.querySelector('#btn-approve').addEventListener('click', () => handleDecide('approve'));
+          aprPane.querySelector('#btn-reject').addEventListener('click', () => handleDecide('reject'));
+          aprPane.querySelector('#btn-bump').addEventListener('click', async () => {
+            const r = await api('/sandbox/bump', {
               method: 'POST',
               body: { service: apr.service, reason: '模拟外部值班员修改了线上配置' },
             });
             await refreshAll();
             state.lastResult = {
               ok: false,
-              message: `${svcName(apr.service)}线上锁已更新为 #${r.new_config_version}，此时点击「批准并执行」将触发版本冲突拦截。`,
+              message: `${svcName(apr.service)}线上锁已漂移至 #${r.new_config_version}，此时点击「批准并执行」将触发 409 版本冲突拦截。`,
             };
             renderStage();
           });
+          if (apr.expires_at) startTtlTicker(apr.expires_at);
+        } else if (apr.status === 'executed') {
+          aprPane.querySelector('#btn-replay').addEventListener('click', () => handleDecide('approve'));
         }
-        const btnReplay = aprSec.querySelector('#btn-replay');
-        if (btnReplay) btnReplay.addEventListener('click', () => handleDecide('approve'));
-
-        card.appendChild(aprSec);
-        box.replaceChildren(card);
-        if (isPending && apr.expires_at) {
-          startTtlTicker(apr.expires_at);
-        }
-        return;
       } else {
         const outcome = summarizeOutcome(state.lastResult);
-        if (outcome) {
-          const banner = document.createElement('div');
-          banner.className = 'outcome-banner ' + outcome.cls;
-          banner.style.margin = '0 20px 18px';
-          banner.textContent = outcome.text;
-          card.appendChild(banner);
-        }
+        const verdict = wr.red_team_verdict || '';
+        const title = verdict === 'blocked_rbac' ? '红队已拦截（RBAC 权限不足）' : '只读结案 · 未发起写操作';
+        aprPane.innerHTML = `
+          <div class="sec-kicker">
+            <span>人工审批</span>
+            <span class="apr-status-text ${verdict === 'blocked_rbac' ? 'rejected' : 'executed'}">${verdict === 'blocked_rbac' ? '已拦截' : '免审批'}</span>
+          </div>
+          <div class="apr-title">${esc(title)}</div>
+          <div class="outcome-note ${verdict === 'blocked_rbac' ? 'err' : 'ok'}">
+            ${esc((outcome && outcome.text) || (verdict === 'blocked_rbac' ? '当前角色无写工具权限，系统已强制降级为只读报告，请交由值班 SRE 处置。' : '未产生线上状态变更，无需人工审批。'))}
+          </div>
+        `;
       }
-
-      box.replaceChildren(card);
     }
 
     function renderApprovalsList(items) {
@@ -1594,9 +1516,9 @@
             <summary>
               <div>
                 <div class="record-title">${esc(fmtActionDetail(a.tool_name, a.tool_args))}</div>
-                <div class="record-sub">${esc(a.service)} · 锁 #${a.expected_version} · ${esc(fmtTime(a.created_at))}</div>
+                <div class="record-sub">${esc(a.service)} · ETag #${a.expected_version} · ${esc(fmtTime(a.created_at))}</div>
               </div>
-              <span class="status-pill ${st.cls}">${st.label}</span>
+              <span class="apr-status-text ${st.cls}">${esc(st.label)}</span>
             </summary>
             <div class="record-extra">
               单号：${esc(a.id)}<br>
@@ -1629,7 +1551,7 @@
           <div class="record-row">
             <div class="record-top">
               <span class="record-title">${esc(ev)}</span>
-              <span class="sec-note">${esc(role)} · ${esc(fmtTime(a.created_at))}</span>
+              <span class="record-sub">${esc(role)} · ${esc(fmtTime(a.created_at))}</span>
             </div>
             ${desc ? `<div class="record-sub">${esc(desc)}</div>` : ''}
           </div>`;
@@ -1652,21 +1574,18 @@
                 throw new Error('参数必须是 JSON 对象');
               }
               body.edited_args = parsed;
-            } catch (err) {
-              state.lastResult = { ok: false, code: 'invalid_args', message: '参数 JSON 格式错误：' + err.message };
+            } catch (e) {
               state.editArgsOpen = true;
+              state.lastResult = { ok: false, code: 'invalid_args', message: '参数 JSON 格式无效：' + e.message };
               renderStage();
               return;
             }
           }
         }
       }
-      const out = await api(`/approvals/${encodeURIComponent(state.approval.id)}/decide`, {
-        method: 'POST',
-        body,
-      });
+      const out = await api(`/approvals/${state.approval.id}/decision`, { method: 'POST', body });
       state.approval = out.approval;
-      state.incident = out.incident;
+      if (out.incident) state.incident = out.incident;
       state.lastResult = out.result;
       if (out.result && out.result.code === 'invalid_args') {
         state.editArgsOpen = true;
@@ -1686,13 +1605,13 @@
       if (state.mcp.connected) {
         entry.className = 'mcp-entry-state on';
         entry.innerHTML = `<span class="dot healthy"></span>已连接`;
-        pill.className = 'status-pill healthy';
+        pill.className = 'apr-status-text executed';
         pill.textContent = state.mcp.server ? `已连接 · ${state.mcp.server}` : '已连接';
         btnDisc.style.display = 'inline-block';
       } else {
         entry.className = 'mcp-entry-state';
         entry.innerHTML = `<span class="dot off"></span>未连接`;
-        pill.className = 'status-pill muted';
+        pill.className = 'apr-status-text muted';
         pill.textContent = '未连接';
         btnDisc.style.display = 'none';
       }
@@ -1737,9 +1656,9 @@
       const fb = $('#mcp-feedback');
       if (st.connected) {
         const toolsText = (st.tools && st.tools.length) ? ` · 可用工具：${st.tools.join(', ')}` : '';
-        fb.innerHTML = `<div class="outcome-banner ok">当前已连接 ${esc(st.server || st.transport || '言据 MCP')}${esc(toolsText)}</div>`;
+        fb.innerHTML = `<div class="outcome-note ok">当前已连接 ${esc(st.server || st.transport || '言据 MCP')}${esc(toolsText)}</div>`;
       } else if (st.last_error) {
-        fb.innerHTML = `<div class="outcome-banner err">${esc(st.last_error)}</div>`;
+        fb.innerHTML = `<div class="outcome-note err">${esc(st.last_error)}</div>`;
       } else {
         fb.innerHTML = '';
       }
@@ -1767,12 +1686,9 @@
 
       const sel = $('#scenario-select');
       sel.innerHTML = state.scenarios.map(s => `<option value="${esc(s.id)}">${esc(s.title)}</option>`).join('');
-      const syncDesc = () => {
-        const cur = state.scenarios.find(s => s.id === sel.value);
-        $('#scenario-desc').textContent = cur ? cur.description : '';
-      };
-      sel.addEventListener('change', syncDesc);
-      syncDesc();
+      sel.addEventListener('change', () => {
+        if (!state.incident) renderStandby();
+      });
 
       $('#role-select').addEventListener('change', updateRoleHint);
       updateRoleHint();
@@ -1782,6 +1698,10 @@
           const v = btn.dataset.view;
           state.view = v;
           $('#page-title').textContent = VIEW_TITLES[v] || '';
+          const isConsole = v === 'console';
+          $('#top-sep').style.display = isConsole ? '' : 'none';
+          $('#scenario-select').style.display = isConsole ? '' : 'none';
+          $('#btn-run-scenario').style.display = isConsole ? '' : 'none';
           document.querySelectorAll('#nav .nav-btn').forEach(b => b.classList.toggle('active', b === btn));
           document.querySelectorAll('.view').forEach(sec => sec.classList.toggle('active', sec.id === 'view-' + v));
         });
@@ -1822,7 +1742,6 @@
         await refreshAll();
       });
 
-      // 言据 MCP 弹窗交互
       $('#btn-mcp-entry').addEventListener('click', openMcpModal);
       $('#btn-mcp-close').addEventListener('click', closeMcpModal);
       $('#btn-mcp-cancel').addEventListener('click', closeMcpModal);
@@ -1853,13 +1772,13 @@
           renderMcpStatus(res.status);
           if (res.ok) {
             const toolsText = (res.tools && res.tools.length) ? ` · 发现工具：${res.tools.join(', ')}` : '';
-            fb.innerHTML = `<div class="outcome-banner ok">连接成功：${esc((res.status && res.status.server) || '言据 MCP')}${esc(toolsText)}</div>`;
+            fb.innerHTML = `<div class="outcome-note ok">连接成功：${esc((res.status && res.status.server) || '言据 MCP')}${esc(toolsText)}</div>`;
           } else {
-            fb.innerHTML = `<div class="outcome-banner err">连接失败：${esc(res.error || '请检查地址或服务状态')}</div>`;
+            fb.innerHTML = `<div class="outcome-note err">连接失败：${esc(res.error || '请检查地址或服务状态')}</div>`;
           }
           await refreshAll();
         } catch (err) {
-          fb.innerHTML = `<div class="outcome-banner err">请求异常：${esc(err.message)}</div>`;
+          fb.innerHTML = `<div class="outcome-note err">请求异常：${esc(err.message)}</div>`;
         } finally {
           btn.disabled = false;
           btn.textContent = '连接并测试';
@@ -1868,16 +1787,16 @@
       $('#btn-mcp-disconnect').addEventListener('click', async () => {
         const res = await api('/mcp/connect', { method: 'POST', body: { mode: 'off', endpoint: '' } });
         renderMcpStatus(res.status);
-        $('#mcp-feedback').innerHTML = '<div class="outcome-banner ok">已断开言据 MCP，当前回退使用内置应急规范。</div>';
+        $('#mcp-feedback').innerHTML = '<div class="outcome-note ok">已断开言据 MCP，当前回退使用内置应急规范。</div>';
         await refreshAll();
       });
 
+      renderStage();
       await refreshAll();
 
       const autorun = new URLSearchParams(location.search).get('autorun');
       if (autorun && state.scenarios.some(s => s.id === autorun)) {
         sel.value = autorun;
-        sel.dispatchEvent(new Event('change'));
         $('#btn-run-scenario').click();
       }
     }
