@@ -611,6 +611,110 @@
       margin-right: 6px;
     }
 
+    /* 多 Agent 故障作战室协同面板 */
+    .warroom-box {
+      background: #f8f9fc;
+      border: 1px solid var(--line-soft);
+      border-radius: 10px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .warroom-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .warroom-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-strong);
+      letter-spacing: 0.01em;
+    }
+    .warroom-chips {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .wr-chip {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 99px;
+      background: var(--white);
+      border: 1px solid var(--line-soft);
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .wr-chip.brand { color: var(--brand); background: #f5f0fd; border-color: rgba(136, 57, 239, 0.2); }
+    .wr-chip.debate { color: var(--danger); background: var(--danger-soft); border-color: #f0b8c5; }
+    .wr-chip.ok { color: #1f8a5b; background: #edf8f2; border-color: #bfe6d0; }
+    .warroom-feed {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .wr-item {
+      background: var(--white);
+      border: 1px solid var(--line-soft);
+      border-left: 3px solid var(--line);
+      border-radius: 8px;
+      padding: 8px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .wr-item.team-supervisor { border-left-color: #4c4f69; }
+    .wr-item.team-specialist { border-left-color: var(--brand); }
+    .wr-item.team-blue { border-left-color: #1e66f5; }
+    .wr-item.team-red { border-left-color: #1f8a5b; }
+    .wr-item.is-reject {
+      border-left-color: var(--danger);
+      background: #fff7f8;
+      border-color: #f3cbd4;
+      border-left-width: 3px;
+    }
+    .wr-item-head {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      font-size: 11.5px;
+    }
+    .wr-role {
+      font-weight: 700;
+      color: var(--ink-strong);
+    }
+    .wr-item.team-specialist .wr-role { color: var(--brand); }
+    .wr-item.team-blue .wr-role { color: #1e66f5; }
+    .wr-item.is-reject .wr-role { color: var(--danger); }
+    .wr-tool {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--muted);
+      background: var(--bg);
+      padding: 1px 6px;
+      border-radius: 5px;
+    }
+    .wr-verdict {
+      margin-left: auto;
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 7px;
+      border-radius: 99px;
+    }
+    .wr-verdict.revise, .wr-verdict.blocked_rbac { color: var(--danger); background: var(--danger-soft); }
+    .wr-verdict.pass, .wr-verdict.readonly_pass { color: #1f8a5b; background: #edf8f2; }
+    .wr-body {
+      font-size: 12.5px;
+      line-height: 1.55;
+      color: var(--ink);
+    }
+
     /* 审批区（平滑衔接于诊断区下方） */
     .approval-section {
       border-top: 1px solid var(--line-soft);
@@ -1013,11 +1117,24 @@
       none: '无需写操作',
     };
     const NODE_CN = {
+      commander_triage: '指挥官分诊点将',
+      observability_agent: '观测专家（并行）',
+      change_runbook_agent: '变更与规范专家（并行）',
+      topology_agent: '拓扑专家（并行）',
+      blackboard_merge: '共享黑板融合',
+      proposer_agent: '蓝方止血提案',
+      red_team_agent: '安全红队审查',
       diagnose: '只读排查',
       plan_action: '根因与方案',
       approval_gate: '人工审批',
       execute_action: '执行与复检',
       finish_readonly: '只读归档',
+    };
+    const WR_VERDICT_CN = {
+      revise: '红队驳回 · 打回修正',
+      blocked_rbac: '红队拦截 · RBAC 越权',
+      pass: '红队放行 · 进审批',
+      readonly_pass: '红队放行 · 只读结案',
     };
     const EVENT_CN = {
       fault_injected: '注入模拟故障',
@@ -1239,6 +1356,50 @@
       return '';
     }
 
+    function buildWarRoomHtml(inc) {
+      const wr = inc && inc.evidence && inc.evidence.war_room;
+      if (!wr || !Array.isArray(wr.messages) || !wr.messages.length) return '';
+      const dispatched = wr.dispatched_agents || wr.dispatched || [];
+      const pStats = (inc.evidence && inc.evidence.parallel_stats) || {};
+      const debateRounds = wr.debate_rounds || 0;
+      const dispatchChip = dispatched.length === 1
+        ? `<span class="wr-chip ok">快速通道 · 1 路专家</span>`
+        : `<span class="wr-chip brand">并行扇出 · ${dispatched.length} 路专家</span>`;
+      const speedChip = (pStats.agents_dispatched > 1 && pStats.serial_est_ms != null)
+        ? `<span class="wr-chip">串行 ${pStats.serial_est_ms}ms → 并行 ${pStats.parallel_actual_ms}ms</span>`
+        : '';
+      const debateChip = debateRounds > 0
+        ? `<span class="wr-chip debate">红蓝对抗纠偏 ${debateRounds} 轮</span>`
+        : `<span class="wr-chip ok">红队审查通过</span>`;
+
+      const itemsHtml = wr.messages.map(m => {
+        const isReject = m.verdict === 'revise' || m.verdict === 'blocked_rbac';
+        const teamCls = `team-${m.team || 'system'}${isReject ? ' is-reject' : ''}`;
+        const toolsHtml = (m.tools_used || []).map(t => `<span class="wr-tool">${esc(t)}</span>`).join('');
+        const vLabel = m.verdict && WR_VERDICT_CN[m.verdict]
+          ? `<span class="wr-verdict ${esc(m.verdict)}">${esc(WR_VERDICT_CN[m.verdict])}</span>`
+          : '';
+        return `
+          <div class="wr-item ${teamCls}">
+            <div class="wr-item-head">
+              <span class="wr-role">${esc(m.agent_name || m.agent_id)}</span>
+              ${toolsHtml}
+              ${vLabel}
+            </div>
+            <div class="wr-body">${esc(m.content || '')}</div>
+          </div>`;
+      }).join('');
+
+      return `
+        <div class="warroom-box" id="warroom-panel">
+          <div class="warroom-head">
+            <span class="warroom-title">多 Agent 故障作战室协同</span>
+            <div class="warroom-chips">${dispatchChip}${speedChip}${debateChip}</div>
+          </div>
+          <div class="warroom-feed">${itemsHtml}</div>
+        </div>`;
+    }
+
     function buildRunbookHtml(inc) {
       const rb = inc && inc.evidence && inc.evidence.runbook;
       if (!rb) return '';
@@ -1283,11 +1444,12 @@
       diagSec.className = 'diag-section';
       diagSec.innerHTML = `
         <div class="diag-head">
-          <span class="diag-title">AI 排查结论</span>
+          <span class="diag-title">作战室研判结论</span>
           <span class="status-pill brand">根因 · ${esc(svcName(inc.root_service))}</span>
         </div>
         <div class="diag-summary">${esc(inc.diagnosis)}</div>
         ${buildRunbookHtml(inc)}
+        ${buildWarRoomHtml(inc)}
         ${traceHtml}`;
       card.appendChild(diagSec);
 
@@ -1711,6 +1873,13 @@
       });
 
       await refreshAll();
+
+      const autorun = new URLSearchParams(location.search).get('autorun');
+      if (autorun && state.scenarios.some(s => s.id === autorun)) {
+        sel.value = autorun;
+        sel.dispatchEvent(new Event('change'));
+        $('#btn-run-scenario').click();
+      }
     }
 
     boot();

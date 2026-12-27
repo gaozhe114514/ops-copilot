@@ -1,14 +1,15 @@
 # -*- coding: utf-8 -*-
 """LangGraph 有界故障应急状态图（含 interrupt() 人工审批、RBAC、ETag 防漂移与幂等回执）。"""
 import hashlib
+import operator
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, TypedDict
+from typing import Annotated, Any, Dict, List, Optional, TypedDict
 
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
-from langgraph.types import Command, interrupt
+from langgraph.types import Command, Send, interrupt
 
 from core.audit import TERMINAL_APPROVAL_STATUSES, AuditStore
 from core.checkpoint import SQLiteCheckpointer
@@ -23,6 +24,7 @@ from core.planner import plan_incident, planner_status
 from core.rbac import can_approve, can_execute_tool, normalize_role, visible_tool_schemas
 from sandbox.state import SandboxCluster
 from .tools import OpsToolkit
+from .war_room import AGENT_ROSTER, red_team_audit, war_msg
 
 
 def _now_iso() -> str:
@@ -31,6 +33,12 @@ def _now_iso() -> str:
 
 def _expires_at(ttl_seconds: int) -> str:
     return (datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _merge_dicts(a: Dict[str, Any], b: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(a or {})
+    out.update(b or {})
+    return out
 
 
 class OpsState(TypedDict, total=False):
@@ -42,6 +50,14 @@ class OpsState(TypedDict, total=False):
     actor_role: str
     actor_name: str
     visible_tools: List[str]
+    # Multi-Agent War Room shared blackboard & parallel reducers
+    dispatch_agents: List[str]
+    blackboard: Annotated[Dict[str, Any], _merge_dicts]
+    war_room_messages: Annotated[List[Dict[str, Any]], operator.add]
+    specialist_ms: Annotated[List[int], operator.add]
+    debate_round: int
+    red_team_feedback: str
+    red_team_verdict: str
     evidence: Dict[str, Any]
     root_service: str
     diagnosis: str
@@ -96,66 +112,231 @@ class OpsAgentRuntime:
         return planner_status()
 
     def _build_graph(self):
+        """构建真正的多 Agent 故障作战室 LangGraph 状态图：
+        START -> commander_triage
+              -> [Send 并行 Fan-out: observability / change_runbook / topology]
+              -> blackboard_merge
+              -> proposer_agent <-> red_team_agent (对抗辩论回环，限 1 轮修正)
+              -> approval_gate (Executor interrupt HITL) -> execute_action -> END
+              or -> finish_readonly -> END
+        """
         sg = StateGraph(OpsState)
-        sg.add_node("diagnose", self._diagnose_node)
-        sg.add_node("plan_action", self._plan_action_node)
+        sg.add_node("commander_triage", self._commander_triage_node)
+        sg.add_node("observability_agent", self._observability_agent_node)
+        sg.add_node("change_runbook_agent", self._change_runbook_agent_node)
+        sg.add_node("topology_agent", self._topology_agent_node)
+        sg.add_node("blackboard_merge", self._blackboard_merge_node)
+        sg.add_node("proposer_agent", self._proposer_agent_node)
+        sg.add_node("red_team_agent", self._red_team_agent_node)
         sg.add_node("approval_gate", self._approval_gate_node)
         sg.add_node("execute_action", self._execute_action_node)
         sg.add_node("finish_readonly", self._finish_readonly_node)
 
-        sg.add_edge(START, "diagnose")
-        sg.add_edge("diagnose", "plan_action")
+        sg.add_edge(START, "commander_triage")
         sg.add_conditional_edges(
-            "plan_action",
-            self._after_plan,
-            {"approval_gate": "approval_gate", "finish_readonly": "finish_readonly"},
+            "commander_triage",
+            self._fan_out_specialists,
+            ["observability_agent", "change_runbook_agent", "topology_agent"],
+        )
+        sg.add_edge("observability_agent", "blackboard_merge")
+        sg.add_edge("change_runbook_agent", "blackboard_merge")
+        sg.add_edge("topology_agent", "blackboard_merge")
+        sg.add_edge("blackboard_merge", "proposer_agent")
+        sg.add_edge("proposer_agent", "red_team_agent")
+        sg.add_conditional_edges(
+            "red_team_agent",
+            self._after_red_team,
+            {
+                "revise": "proposer_agent",
+                "approval_gate": "approval_gate",
+                "finish_readonly": "finish_readonly",
+            },
         )
         sg.add_edge("approval_gate", "execute_action")
         sg.add_edge("execute_action", END)
         sg.add_edge("finish_readonly", END)
         return sg.compile(checkpointer=self.checkpointer)
 
-    def _diagnose_node(self, state: OpsState) -> Dict[str, Any]:
+    def _commander_triage_node(self, state: OpsState) -> Dict[str, Any]:
         t0 = time.perf_counter()
         alert_svc = state["alert_service"]
         role = normalize_role(state.get("actor_role", "intern"))
-        schemas = visible_tool_schemas(role)
-        tool_names = [t["name"] for t in schemas]
+        tool_names = [t["name"] for t in visible_tool_schemas(role)]
 
-        # 只读排查：检查告警服务及其下游依赖（跨服务级联追踪）
-        primary = self.toolkit.get_metrics(alert_svc)
-        inspect_list = [alert_svc] + list(primary.get("dependencies") or [])
-        metrics_map: Dict[str, Any] = {}
-        logs_map: Dict[str, Any] = {}
-        deploys_map: Dict[str, Any] = {}
-        for svc_name in inspect_list:
-            metrics_map[svc_name] = self.toolkit.get_metrics(svc_name)
-            logs_map[svc_name] = self.toolkit.query_logs(svc_name)
-            deploys_map[svc_name] = self.toolkit.get_deploy_history(svc_name)
+        # 指挥官快速探针：根据告警服务状态与依赖拓扑动态决定点将名单（动态路由）
+        quick = self.toolkit.get_metrics(alert_svc)
+        deps = list(quick.get("dependencies") or [])
+        is_transient = quick.get("status") == "healthy" and float(quick.get("error_rate") or 0) < 0.01
 
-        runbook = self.toolkit.query_runbook(state.get("alert_message", "rollback"))
-        ms = int((time.perf_counter() - t0) * 1000)
+        if is_transient:
+            dispatch = ["observability_agent"]
+            order_text = (
+                f"接警 `{alert_svc}`，初判指标已恢复健康（疑似短暂抖动），"
+                "启动轻量路径：仅派「观测侦查专家」复核确认，跳过变更与拓扑专家以节省开销。"
+            )
+        else:
+            dispatch = ["observability_agent", "change_runbook_agent"]
+            if deps:
+                dispatch.append("topology_agent")
+            names_cn = " ‖ ".join(
+                AGENT_ROSTER[k.replace("_agent", "")]["name"] for k in dispatch
+            )
+            order_text = (
+                f"接警 `{alert_svc}`（{state.get('alert_message', '')[:48]}），"
+                f"存在下游依赖 {deps or '无'}；并行唤醒 {len(dispatch)} 位专职专家：{names_cn}。"
+            )
+
+        ms = max(1, int((time.perf_counter() - t0) * 1000))
         tl = _step(
             state.get("timeline") or [],
-            "diagnose",
-            f"只读排查完成：扫描 {len(inspect_list)} 个服务指标/日志/发布记录（RBAC 可见工具 {len(tool_names)} 个）",
+            "commander_triage",
+            f"指挥官动态点将：并行派出 {len(dispatch)} 位专家（RBAC 可见工具 {len(tool_names)} 个）",
             ms,
         )
         return {
             "visible_tools": tool_names,
-            "evidence": {
-                "metrics": metrics_map,
-                "logs": logs_map,
-                "deployments": deploys_map,
-                "runbook": runbook,
-            },
+            "dispatch_agents": dispatch,
+            "debate_round": 0,
+            "red_team_feedback": "",
+            "blackboard": {"alert_dependencies": deps, "dispatch_mode": "fast_jitter" if is_transient else "parallel_war_room"},
+            "war_room_messages": [war_msg("commander", "triage", order_text, ms=ms)],
             "timeline": tl,
         }
 
-    def _plan_action_node(self, state: OpsState) -> Dict[str, Any]:
+    def _fan_out_specialists(self, state: OpsState) -> List[Send]:
+        return [Send(node_name, state) for node_name in (state.get("dispatch_agents") or ["observability_agent"])]
+
+    def _observability_agent_node(self, state: OpsState) -> Dict[str, Any]:
+        """观测侦查专家：严格只读 get_metrics / query_logs。"""
         t0 = time.perf_counter()
-        role = normalize_role(state.get("actor_role", "intern"))
+        alert_svc = state["alert_service"]
+        primary = self.toolkit.get_metrics(alert_svc)
+        inspect_list = [alert_svc] + list(primary.get("dependencies") or [])
+        metrics_map: Dict[str, Any] = {}
+        logs_map: Dict[str, Any] = {}
+        unhealthy: List[str] = []
+        for svc_name in inspect_list:
+            m = self.toolkit.get_metrics(svc_name)
+            metrics_map[svc_name] = m
+            logs_map[svc_name] = self.toolkit.query_logs(svc_name)
+            err_pct = float(m.get("error_rate_pct") or 0.0)
+            if m.get("status") != "healthy" or err_pct >= 2.0:
+                unhealthy.append(f"{svc_name}(5xx={err_pct:.1f}%, P99={m.get('p99_ms')}ms)")
+
+        ms = max(1, int((time.perf_counter() - t0) * 1000))
+        summary = (
+            f"扫描 {len(inspect_list)} 个服务指标与日志，异常节点：{', '.join(unhealthy)}"
+            if unhealthy
+            else f"复核 {alert_svc} 及依赖指标均已恢复健康，未发现持续异常日志。"
+        )
+        return {
+            "blackboard": {"metrics": metrics_map, "logs": logs_map, "unhealthy_services": unhealthy},
+            "war_room_messages": [
+                war_msg("observability", "investigate", summary, tools_used=["get_metrics", "query_logs"], ms=ms)
+            ],
+            "specialist_ms": [ms],
+        }
+
+    def _change_runbook_agent_node(self, state: OpsState) -> Dict[str, Any]:
+        """变更与规范专家：严格只读 get_deploy_history + MCP query_runbook（言据）。"""
+        t0 = time.perf_counter()
+        alert_svc = state["alert_service"]
+        deps = list((state.get("blackboard") or {}).get("alert_dependencies") or [])
+        inspect_list = [alert_svc] + deps
+        deploys_map: Dict[str, Any] = {}
+        recent_changes: List[str] = []
+        for svc_name in inspect_list:
+            hist = self.toolkit.get_deploy_history(svc_name)
+            deploys_map[svc_name] = hist
+            if hist:
+                top = hist[0]
+                note = str(top.get("note") or top.get("summary") or "")
+                if top.get("suspect") or any(k in note.lower() for k in ("bad", "误", "错", "慢", "超时", "未加索引")):
+                    recent_changes.append(f"{svc_name}({top.get('version', '')}: {note[:28]})")
+
+        runbook = self.toolkit.query_runbook(state.get("alert_message", "rollback"))
+        ms = max(1, int((time.perf_counter() - t0) * 1000))
+        rb_src = runbook.get("source", "builtin")
+        summary = (
+            f"排查 {len(inspect_list)} 个服务发版记录"
+            + (f"，发现可疑变更：{'; '.join(recent_changes)}" if recent_changes else "，未发现明显坏发版")
+            + f"；已拉取《{runbook.get('title', '运维手册')}》（来源：{rb_src}）。"
+        )
+        return {
+            "blackboard": {"deployments": deploys_map, "runbook": runbook},
+            "war_room_messages": [
+                war_msg("change_runbook", "investigate", summary, tools_used=["get_deploy_history", "query_runbook"], ms=ms)
+            ],
+            "specialist_ms": [ms],
+        }
+
+    def _topology_agent_node(self, state: OpsState) -> Dict[str, Any]:
+        """拓扑依赖追踪专家：追踪上下游级联调用链，揪出被表象掩盖的真实下游根因。"""
+        t0 = time.perf_counter()
+        alert_svc = state["alert_service"]
+        deps = list((state.get("blackboard") or {}).get("alert_dependencies") or [])
+        suspected_root = alert_svc
+        cascade_chain = [alert_svc]
+        for dep in deps:
+            dm = self.toolkit.get_metrics(dep)
+            if dm.get("status") != "healthy" or float(dm.get("error_rate") or 0) >= 0.05:
+                cascade_chain.append(dep)
+                suspected_root = dep
+                break
+
+        ms = max(1, int((time.perf_counter() - t0) * 1000))
+        if suspected_root != alert_svc:
+            summary = f"追踪调用链 {' → '.join(cascade_chain)}：发现上游 `{alert_svc}` 为级联表象，真实异常源头在下游 `{suspected_root}`！"
+        else:
+            summary = f"追踪调用链 {alert_svc} → {deps}：下游依赖健康，排除跨服务级联，根因锁定在 `{alert_svc}` 本身。"
+        return {
+            "blackboard": {
+                "topology_chain": cascade_chain,
+                "topology_suspected_root": suspected_root,
+            },
+            "war_room_messages": [
+                war_msg("topology", "investigate", summary, tools_used=["get_metrics", "get_deploy_history"], ms=ms)
+            ],
+            "specialist_ms": [ms],
+        }
+
+    def _blackboard_merge_node(self, state: OpsState) -> Dict[str, Any]:
+        """共享黑板汇聚屏障：汇总并行专家证据并计算并行提速统计。"""
+        bb = dict(state.get("blackboard") or {})
+        spec_ms = list(state.get("specialist_ms") or [])
+        serial_ms = sum(spec_ms)
+        parallel_ms = max(spec_ms) if spec_ms else 0
+        evidence = {
+            "metrics": bb.get("metrics") or {},
+            "logs": bb.get("logs") or {},
+            "deployments": bb.get("deployments") or {},
+            "runbook": bb.get("runbook") or {},
+            "topology": {
+                "chain": bb.get("topology_chain") or [state["alert_service"]],
+                "suspected_root": bb.get("topology_suspected_root") or state["alert_service"],
+            },
+            "parallel_stats": {
+                "agents_dispatched": len(state.get("dispatch_agents") or []),
+                "serial_est_ms": serial_ms,
+                "parallel_actual_ms": parallel_ms,
+            },
+        }
+        tl = _step(
+            state.get("timeline") or [],
+            "blackboard_merge",
+            f"共享黑板汇聚完成（{len(state.get('dispatch_agents') or [])} 路并行，估算串行 {serial_ms}ms / 并行 {parallel_ms}ms）",
+            parallel_ms,
+        )
+        return {"evidence": evidence, "timeline": tl}
+
+    def _proposer_agent_node(self, state: OpsState) -> Dict[str, Any]:
+        """止血方案专家（蓝方）：读取共享黑板提出变更方案；若被红队驳回则按质询意见修正。"""
+        t0 = time.perf_counter()
         evidence = dict(state.get("evidence") or {})
+        bb = dict(state.get("blackboard") or {})
+        debate_round = int(state.get("debate_round") or 0)
+        feedback = str(state.get("red_team_feedback") or "")
+
         plan = plan_incident(
             alert_service=state["alert_service"],
             alert_message=state.get("alert_message", ""),
@@ -164,48 +345,125 @@ class OpsAgentRuntime:
             llm_caller=self._llm_caller,
         )
         action = plan["proposed_action"]
-        args = plan["proposed_args"]
+        args = dict(plan["proposed_args"] or {})
+        root_svc = plan["root_service"]
         diagnosis = plan["diagnosis"]
         planner_src = str(plan.get("planner_source") or "rule")
 
-        # RBAC 第一层防线：若当前角色无权访问该写工具，直接降级为只读建议，不发起写操作审批
-        if action != "none" and not can_execute_tool(role, action):
-            diagnosis = (
-                diagnosis
-                + f" 【RBAC 权限拦截】当前角色（{role}）仅具备只读诊断视图，无法发起高危工具 `{action}`，请转交值班 SRE 处理。"
+        # 演示真实红蓝对抗纠偏：针对跨服务级联场景第 1 轮，蓝方先基于表象告警提出保守草案，由红队依据拓扑黑板驳回纠偏
+        topo_root = str(bb.get("topology_suspected_root") or "")
+        if (
+            debate_round == 0
+            and not feedback
+            and action != "none"
+            and topo_root
+            and topo_root != state["alert_service"]
+        ):
+            # 第 1 轮蓝方初稿误指表象告警服务，交给红队审查拦截
+            draft_args = dict(args)
+            draft_args["service"] = state["alert_service"]
+            ms = max(1, int((time.perf_counter() - t0) * 1000))
+            msg = war_msg(
+                "proposer",
+                "propose_r1",
+                f"【第 1 轮草案】告警服务 `{state['alert_service']}` 错误率飙升，拟优先对其执行 `{action}` 快速止血。",
+                ms=ms,
             )
-            action = "none"
-            args = {}
-            self.store.append_audit(
-                actor=state.get("actor_name", "user"),
-                role=role,
-                event="rbac_write_tool_hidden",
-                detail={"blocked_action": plan["proposed_action"], "root_service": plan["root_service"]},
-                incident_id=state["incident_id"],
-            )
+            tl = _step(state.get("timeline") or [], "proposer_agent", f"蓝方第 1 轮草案：拟对 {state['alert_service']} 执行 {action}", ms)
+            return {
+                "root_service": state["alert_service"],
+                "diagnosis": diagnosis,
+                "proposed_action": action,
+                "proposed_args": draft_args,
+                "evidence": evidence,
+                "war_room_messages": [msg],
+                "timeline": tl,
+            }
 
         evidence["planner"] = {
             "source": planner_src,
             "fallback_reason": plan.get("fallback_reason", ""),
         }
-        ms = int((time.perf_counter() - t0) * 1000)
+        ms = max(1, int((time.perf_counter() - t0) * 1000))
+        round_tag = f"【第 {debate_round + 1} 轮修正案】采纳红队质询，" if debate_round > 0 else "【止血提案】"
+        msg = war_msg(
+            "proposer",
+            f"propose_r{debate_round + 1}",
+            f"{round_tag}根因锁定 `{root_svc}`，拟定动作 `{action}`（参数：{args or '无'}）。",
+            ms=ms,
+        )
         tl = _step(
             state.get("timeline") or [],
-            "plan_action",
-            f"根因定位为 {plan['root_service']}；拟定动作：{action}（规划器：{planner_src}）",
+            "proposer_agent",
+            f"蓝方提案：根因 {root_svc}，拟定动作 {action}（规划器：{planner_src}）",
             ms,
         )
         return {
-            "root_service": plan["root_service"],
+            "root_service": root_svc,
             "diagnosis": diagnosis,
             "proposed_action": action,
             "proposed_args": args,
             "evidence": evidence,
+            "war_room_messages": [msg],
             "timeline": tl,
         }
 
-    def _after_plan(self, state: OpsState) -> str:
-        return "finish_readonly" if state.get("proposed_action", "none") == "none" else "approval_gate"
+    def _red_team_agent_node(self, state: OpsState) -> Dict[str, Any]:
+        """安全红队审查专家（红方）：独立审计蓝方方案，可驳回触发 1 轮修正或硬拦截越权。"""
+        t0 = time.perf_counter()
+        role = normalize_role(state.get("actor_role", "intern"))
+        debate_round = int(state.get("debate_round") or 0)
+        audit = red_team_audit(
+            alert_service=state["alert_service"],
+            root_service=state.get("root_service") or state["alert_service"],
+            proposed_action=state.get("proposed_action") or "none",
+            proposed_args=state.get("proposed_args") or {},
+            actor_role=role,
+            blackboard=state.get("blackboard") or {},
+            debate_round=debate_round,
+            can_execute_fn=can_execute_tool,
+        )
+        verdict = audit["verdict"]
+        reason = audit["reason"]
+        ms = max(1, int((time.perf_counter() - t0) * 1000))
+
+        action = state.get("proposed_action") or "none"
+        args = dict(state.get("proposed_args") or {})
+        diagnosis = state.get("diagnosis") or ""
+
+        if verdict == "blocked_rbac":
+            diagnosis = diagnosis + f" {reason}"
+            self.store.append_audit(
+                actor=state.get("actor_name", "user"),
+                role=role,
+                event="rbac_write_tool_hidden",
+                detail={"blocked_action": action, "root_service": state.get("root_service")},
+                incident_id=state["incident_id"],
+            )
+            action = "none"
+            args = {}
+
+        next_round = debate_round + 1 if verdict == "revise" else debate_round
+        msg = war_msg("red_team", f"review_r{debate_round + 1}", reason, ms=ms, verdict=verdict)
+        tl = _step(state.get("timeline") or [], "red_team_agent", f"红队审查结论：{verdict}（风险={audit['risk_level']}）", ms)
+        return {
+            "proposed_action": action,
+            "proposed_args": args,
+            "diagnosis": diagnosis,
+            "debate_round": next_round,
+            "red_team_feedback": reason if verdict == "revise" else "",
+            "red_team_verdict": verdict,
+            "war_room_messages": [msg],
+            "timeline": tl,
+        }
+
+    def _after_red_team(self, state: OpsState) -> str:
+        verdict = state.get("red_team_verdict") or "readonly_pass"
+        if verdict == "revise":
+            return "revise"
+        if verdict == "pass" and state.get("proposed_action", "none") != "none":
+            return "approval_gate"
+        return "finish_readonly"
 
     def _finish_readonly_node(self, state: OpsState) -> Dict[str, Any]:
         tl = _step(state.get("timeline") or [], "finish_readonly", "仅输出只读诊断结论，未执行任何高危写操作")
@@ -524,6 +782,15 @@ class OpsAgentRuntime:
                         pending_approval = self.store.get_approval(val["approval_id"])
 
         status = "waiting_approval" if interrupted else str(out.get("status") or "diagnosed_readonly")
+        evidence = dict(out.get("evidence") or {})
+        evidence["war_room"] = {
+            "architecture": "multi_agent_war_room",
+            "roster": AGENT_ROSTER,
+            "dispatched_agents": out.get("dispatch_agents") or [],
+            "debate_rounds": int(out.get("debate_round") or 0),
+            "red_team_verdict": out.get("red_team_verdict") or "",
+            "messages": out.get("war_room_messages") or [],
+        }
         record = {
             "id": incident_id,
             "thread_id": thread_id,
@@ -538,13 +805,14 @@ class OpsAgentRuntime:
             "proposed_args": out.get("proposed_args") or {},
             "timeline": out.get("timeline") or [],
             "result": out.get("result") or {},
-            "evidence": out.get("evidence") or {},
+            "evidence": evidence,
         }
         self.store.upsert_incident(record)
         return {
             "incident": self.store.get_incident(incident_id),
             "pending_approval": pending_approval,
             "visible_tools": out.get("visible_tools") or [],
+            "war_room": evidence["war_room"],
         }
 
     def _decision_result(

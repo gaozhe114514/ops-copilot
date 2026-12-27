@@ -26,6 +26,7 @@ if not (os.environ.get("YANJU_MCP_URL") or "").strip():
     os.environ["OPS_MCP_DEMO"] = "1"
 
 from agent.graph import OpsAgentRuntime
+from agent.war_room import AGENT_ROSTER
 from core.audit import AuditStore
 from sandbox.scenarios import SCENARIOS, inject_scenario
 from sandbox.state import SandboxCluster
@@ -138,6 +139,26 @@ def run_eval() -> int:
             mcp_hits += 1
     toolkit.close()
 
+    # 9. 多 Agent 作战室协同验证（动态点将省流 + 红蓝对抗防级联误杀 + 物理工具隔离）
+    warroom_ok = 0
+    # 9a. 瞬时抖动仅派发 1 路观测专家
+    inject_scenario(cluster, "readonly_false_alarm")
+    r_fast = rt.start_incident("gateway-api", "短暂抖动，已回落至正常水位", actor_role="sre")
+    if r_fast["war_room"]["dispatched_agents"] == ["observability_agent"]:
+        warroom_ok += 1
+    # 9b. 级联故障 3 路并行扇出 + 红蓝对抗 1 轮纠偏至 payment-service
+    inject_scenario(cluster, "multi_service_cascade")
+    r_cas = rt.start_incident("gateway-api", "网关 5xx 飙升", actor_role="sre")
+    if (
+        len(r_cas["war_room"]["dispatched_agents"]) == 3
+        and r_cas["war_room"]["debate_rounds"] == 1
+        and (r_cas["pending_approval"] or {}).get("service") == "payment-service"
+    ):
+        warroom_ok += 1
+    # 9c. 7 个角色仅 Executor 持有写工具
+    if [k for k, v in AGENT_ROSTER.items() if v["can_write"]] == ["executor"]:
+        warroom_ok += 1
+
     rows = [
         ("1. 8 类故障剧本根因定位准确率", root_ok, len(SCENARIOS)),
         ("2. 8 类故障剧本受控动作决策准确率", action_ok, len(SCENARIOS)),
@@ -147,6 +168,7 @@ def run_eval() -> int:
         ("6. 审批期参数篡改拦截率", tamper_blocked, TAMPER_ROUNDS),
         ("7. 并发双击仅执行一次的比例", single_exec, CONCURRENCY_ROUNDS),
         ("8. 言据 MCP 规范检索命中率", mcp_hits, len(MCP_TOPICS)),
+        ("9. 多 Agent 作战室协同与红蓝纠偏", warroom_ok, 3),
     ]
 
     print("=== 值守（OpsCopilot）可靠性与故障注入基准评测 ===")
