@@ -22,6 +22,7 @@ from core.guard import (
 from core.planner import deterministic_plan as _deterministic_plan
 from core.planner import plan_incident, planner_status
 from core.rbac import can_approve, can_execute_tool, normalize_role, visible_tool_schemas
+from sandbox.scenarios import SCENARIO_BY_ID
 from sandbox.state import SandboxCluster
 from .tools import OpsToolkit
 from .war_room import AGENT_ROSTER, red_team_audit, war_msg
@@ -45,6 +46,8 @@ class OpsState(TypedDict, total=False):
     incident_id: str
     thread_id: str
     scenario_id: str
+    environment: str  # sandbox（故障演练）| real（真实监测，只读诊断）
+    real: Dict[str, Any]  # 真实监测证据快照（HTTP 探测记录）
     alert_service: str
     alert_message: str
     actor_role: str
@@ -69,12 +72,25 @@ class OpsState(TypedDict, total=False):
     approval_expires_at: str
     decision: Dict[str, Any]
     status: str  # diagnosed_readonly / waiting_approval / executed / rejected / blocked_version_conflict / blocked_rbac
+    lifecycle: str  # 统一事件生命周期（见 core.lifecycle）
     result: Dict[str, Any]
     timeline: List[Dict[str, Any]]
 
 
 def _step(timeline: List[Dict[str, Any]], node: str, summary: str, ms: int = 0) -> List[Dict[str, Any]]:
     return list(timeline or []) + [{"node": node, "summary": summary, "ms": ms}]
+
+
+def _args_text_cn(tool: str, args: Dict[str, Any]) -> str:
+    """把写操作参数翻译成界面可读的中文短语，避免在审查记录里直接出现 Python 字典。"""
+    args = args or {}
+    if tool == "rollback_release":
+        return f"目标版本 {args.get('target_version', '')}".strip()
+    if tool == "set_rate_limit":
+        return f"限流阈值 {args.get('max_qps', '')} QPS".strip()
+    if tool == "restart_service":
+        return "无需额外参数"
+    return "无需参数"
 
 
 class OpsAgentRuntime:
@@ -87,6 +103,7 @@ class OpsAgentRuntime:
         yanju_mcp_url: Optional[str] = None,
         checkpointer: Optional[BaseCheckpointSaver] = None,
         llm_caller: Optional[Any] = None,
+        notifier: Optional[Any] = None,
     ) -> None:
         self.cluster = cluster
         self.store = store
@@ -94,7 +111,20 @@ class OpsAgentRuntime:
         self.checkpointer: BaseCheckpointSaver = checkpointer or SQLiteCheckpointer(store.db_path)
         self._owns_checkpointer = checkpointer is None
         self._llm_caller = llm_caller
+        self.notifier = notifier
         self.graph = self._build_graph()
+
+    def set_notifier(self, notifier: Optional[Any]) -> None:
+        self.notifier = notifier
+
+    def _notify(self, event: str, title: str, lines: List[str], environment: str = "sandbox") -> None:
+        """通知失败绝不影响主链路。"""
+        if self.notifier is None:
+            return
+        try:
+            self.notifier.send(title=title, lines=lines, event=event, environment=environment)
+        except Exception:
+            pass
 
     def close(self) -> None:
         self.toolkit.close()
@@ -163,6 +193,38 @@ class OpsAgentRuntime:
         role = normalize_role(state.get("actor_role", "intern"))
         tool_names = [t["name"] for t in visible_tool_schemas(role)]
 
+        # ---- 真实监测环境：只依据真实检测证据分诊，绝不读取模拟靶场指标 ----
+        if state.get("environment") == "real":
+            real = state.get("real") or {}
+            svc = real.get("service") or {}
+            name = svc.get("name") or alert_svc
+            deps = [str(d.get("name")) for d in (real.get("dependencies") or []) if d.get("name")]
+            obs = real.get("observations") or {}
+            dispatch = ["observability_agent", "change_runbook_agent"]
+            if deps:
+                dispatch.append("topology_agent")
+            names_cn = "、".join(AGENT_ROSTER[k.replace("_agent", "")]["name"] for k in dispatch)
+            order_text = (
+                f"接警「{name}」：{obs.get('summary') or state.get('alert_message', '')} "
+                f"真实监测环境仅执行只读诊断，派出 {len(dispatch)} 位专家：{names_cn}。"
+            )
+            ms = max(1, int((time.perf_counter() - t0) * 1000))
+            tl = _step(
+                state.get("timeline") or [],
+                "commander_triage",
+                f"指挥官分诊：真实监测环境只读排查，派出 {len(dispatch)} 位专家（不调用模拟集群工具）",
+                ms,
+            )
+            return {
+                "visible_tools": tool_names,
+                "dispatch_agents": dispatch,
+                "debate_round": 0,
+                "red_team_feedback": "",
+                "blackboard": {"environment": "real", "alert_dependencies": deps, "dispatch_mode": "real_readonly"},
+                "war_room_messages": [war_msg("commander", "triage", order_text, ms=ms)],
+                "timeline": tl,
+            }
+
         # 指挥官快速探针：根据告警服务状态与依赖拓扑动态决定点将名单（动态路由）
         quick = self.toolkit.get_metrics(alert_svc)
         deps = list(quick.get("dependencies") or [])
@@ -207,9 +269,21 @@ class OpsAgentRuntime:
         return [Send(node_name, state) for node_name in (state.get("dispatch_agents") or ["observability_agent"])]
 
     def _observability_agent_node(self, state: OpsState) -> Dict[str, Any]:
-        """观测侦查专家：严格只读 get_metrics / query_logs。"""
+        """观测侦查专家：严格只读 get_metrics / query_logs；真实环境只读取真实检测记录。"""
         t0 = time.perf_counter()
         alert_svc = state["alert_service"]
+        if state.get("environment") == "real":
+            real = state.get("real") or {}
+            obs = real.get("observations") or {}
+            ms = max(1, int((time.perf_counter() - t0) * 1000))
+            summary = obs.get("summary") or "已读取真实健康检查记录。"
+            return {
+                "blackboard": {"real_observations": obs},
+                "war_room_messages": [
+                    war_msg("observability", "investigate", summary, tools_used=["health_checks"], ms=ms)
+                ],
+                "specialist_ms": [ms],
+            }
         primary = self.toolkit.get_metrics(alert_svc)
         inspect_list = [alert_svc] + list(primary.get("dependencies") or [])
         metrics_map: Dict[str, Any] = {}
@@ -241,6 +315,22 @@ class OpsAgentRuntime:
         """变更与规范专家：严格只读 get_deploy_history + MCP query_runbook（言据）。"""
         t0 = time.perf_counter()
         alert_svc = state["alert_service"]
+        if state.get("environment") == "real":
+            runbook = self.toolkit.query_runbook(state.get("alert_message", "应急规范"))
+            ms = max(1, int((time.perf_counter() - t0) * 1000))
+            reason = "真实监测环境尚未接入发布系统，缺少发布记录，无法判断是否由近期变更引发"
+            summary = f"{reason}；已检索《{runbook.get('title', '运维手册')}》作为应急处置参考（来源：{runbook.get('source', 'builtin')}）。"
+            return {
+                "blackboard": {
+                    "deployments": {},
+                    "real_change": {"available": False, "reason": reason},
+                    "runbook": runbook,
+                },
+                "war_room_messages": [
+                    war_msg("change_runbook", "investigate", summary, tools_used=["query_runbook"], ms=ms)
+                ],
+                "specialist_ms": [ms],
+            }
         deps = list((state.get("blackboard") or {}).get("alert_dependencies") or [])
         inspect_list = [alert_svc] + deps
         deploys_map: Dict[str, Any] = {}
@@ -271,9 +361,38 @@ class OpsAgentRuntime:
         }
 
     def _topology_agent_node(self, state: OpsState) -> Dict[str, Any]:
-        """拓扑依赖追踪专家：追踪上下游级联调用链，揪出被表象掩盖的真实下游根因。"""
+        """拓扑依赖追踪专家：追踪上下游级联调用链；真实环境只依据用户明确配置的依赖关系。"""
         t0 = time.perf_counter()
         alert_svc = state["alert_service"]
+        if state.get("environment") == "real":
+            real = state.get("real") or {}
+            deps = real.get("dependencies") or []
+            names = [str(d.get("name")) for d in deps]
+            ms = max(1, int((time.perf_counter() - t0) * 1000))
+            if not deps:
+                note = f"未配置服务依赖关系，不推断不存在的依赖；影响范围仅限当前服务「{alert_svc}」。"
+                chain = [alert_svc]
+            else:
+                chain = [alert_svc] + names
+                abnormal = [d for d in deps if d.get("status") != "healthy"]
+                desc = "、".join(f"「{d.get('name')}」（{d.get('status_label')}）" for d in deps)
+                if abnormal:
+                    bad = "、".join(f"「{d.get('name')}」" for d in abnormal)
+                    note = f"按已配置依赖 {desc}；其中 {bad} 当前状态异常，可能影响「{alert_svc}」，但仅凭依赖配置与 HTTP 探测不能断定根因。"
+                else:
+                    note = f"按已配置依赖 {desc}；依赖服务当前均正常，未发现由下游引发异常的迹象，当前异常集中在「{alert_svc}」。"
+            return {
+                "blackboard": {
+                    "topology_chain": chain,
+                    "topology_suspected_root": alert_svc,
+                    "topology_note": note,
+                    "topology_configured": bool(deps),
+                },
+                "war_room_messages": [
+                    war_msg("topology", "investigate", note, tools_used=["dependencies_config"], ms=ms)
+                ],
+                "specialist_ms": [ms],
+            }
         deps = list((state.get("blackboard") or {}).get("alert_dependencies") or [])
         suspected_root = alert_svc
         cascade_chain = [alert_svc]
@@ -306,6 +425,34 @@ class OpsAgentRuntime:
         spec_ms = list(state.get("specialist_ms") or [])
         serial_ms = sum(spec_ms)
         parallel_ms = max(spec_ms) if spec_ms else 0
+        if state.get("environment") == "real":
+            real = dict(state.get("real") or {})
+            evidence = {
+                "environment": "real",
+                "real": real,
+                "runbook": bb.get("runbook") or {},
+                "change": bb.get("real_change") or {},
+                "topology": {
+                    "chain": bb.get("topology_chain") or [state["alert_service"]],
+                    "suspected_root": bb.get("topology_suspected_root") or state["alert_service"],
+                    "configured": bool(bb.get("topology_configured")),
+                    "note": bb.get("topology_note") or "",
+                    "dependencies": real.get("dependencies") or [],
+                },
+                "parallel_stats": {
+                    "agents_dispatched": len(state.get("dispatch_agents") or []),
+                    "serial_est_ms": serial_ms,
+                    "parallel_actual_ms": parallel_ms,
+                },
+            }
+            n = len(state.get("dispatch_agents") or [])
+            tl = _step(
+                state.get("timeline") or [],
+                "blackboard_merge",
+                f"真实监测证据汇聚完成（{n} 路只读专家并行，估算串行 {serial_ms}ms / 并行 {parallel_ms}ms）",
+                parallel_ms,
+            )
+            return {"evidence": evidence, "timeline": tl}
         evidence = {
             "metrics": bb.get("metrics") or {},
             "logs": bb.get("logs") or {},
@@ -330,8 +477,43 @@ class OpsAgentRuntime:
         return {"evidence": evidence, "timeline": tl}
 
     def _proposer_agent_node(self, state: OpsState) -> Dict[str, Any]:
-        """止血方案专家（蓝方）：读取共享黑板提出变更方案；若被红队驳回则按质询意见修正。"""
+        """止血方案专家（蓝方）：读取共享黑板提出变更方案；若被红队驳回则按质询意见修正。
+
+        真实监测环境：仅依据真实 HTTP 探测证据给出只读处置建议，不提议任何写操作、不调用大模型编造根因。
+        """
         t0 = time.perf_counter()
+        if state.get("environment") == "real":
+            real = dict(state.get("real") or {})
+            obs = real.get("observations") or {}
+            diagnosis = real.get("diagnosis") or obs.get("summary") or (
+                "已确认真实服务异常，当前仅有 HTTP 探测证据，不足以判断具体根因。"
+            )
+            suggestions = list(real.get("suggestions") or [])
+            ms = max(1, int((time.perf_counter() - t0) * 1000))
+            msg = war_msg(
+                "proposer",
+                "propose_real_readonly",
+                f"仅依据真实 HTTP 探测证据提出只读处置建议，本次不提议任何写操作。{diagnosis}",
+                ms=ms,
+            )
+            tl = _step(
+                state.get("timeline") or [],
+                "proposer_agent",
+                "蓝方仅输出只读处置建议，不发起任何变更（规划器：真实证据只读规则）",
+                ms,
+            )
+            new_evidence = dict(state.get("evidence") or {})
+            new_evidence["suggestions"] = suggestions
+            new_evidence["planner"] = {"source": "rule-real-readonly", "fallback_reason": ""}
+            return {
+                "root_service": state["alert_service"],
+                "diagnosis": diagnosis,
+                "proposed_action": "none",
+                "proposed_args": {},
+                "evidence": new_evidence,
+                "war_room_messages": [msg],
+                "timeline": tl,
+            }
         evidence = dict(state.get("evidence") or {})
         bb = dict(state.get("blackboard") or {})
         debate_round = int(state.get("debate_round") or 0)
@@ -389,7 +571,7 @@ class OpsAgentRuntime:
         msg = war_msg(
             "proposer",
             f"propose_r{debate_round + 1}",
-            f"{round_tag}根因锁定 `{root_svc}`，拟定动作 `{action}`（参数：{args or '无'}）。",
+            f"{round_tag}根因锁定 `{root_svc}`，拟定动作 `{action}`（{_args_text_cn(action, args)}）。",
             ms=ms,
         )
         tl = _step(
@@ -422,6 +604,7 @@ class OpsAgentRuntime:
             blackboard=state.get("blackboard") or {},
             debate_round=debate_round,
             can_execute_fn=can_execute_tool,
+            environment=state.get("environment") or "sandbox",
         )
         verdict = audit["verdict"]
         reason = audit["reason"]
@@ -430,6 +613,16 @@ class OpsAgentRuntime:
         action = state.get("proposed_action") or "none"
         args = dict(state.get("proposed_args") or {})
         diagnosis = state.get("diagnosis") or ""
+
+        if verdict == "blocked_readonly_env":
+            diagnosis = diagnosis + " " + reason
+            self.store.append_audit(
+                actor=state.get("actor_name", "system"), role=role, event="readonly_env_write_blocked",
+                detail={"blocked_action": action, "service": (args or {}).get("service") or state.get("root_service")},
+                incident_id=state["incident_id"], environment="real",
+            )
+            action = "none"
+            args = {}
 
         if verdict == "blocked_rbac":
             diagnosis = diagnosis + f" {reason}"
@@ -458,6 +651,8 @@ class OpsAgentRuntime:
         }
 
     def _after_red_team(self, state: OpsState) -> str:
+        if state.get("environment") == "real":
+            return "finish_readonly"  # 真实环境永远不进入审批/执行分支
         verdict = state.get("red_team_verdict") or "readonly_pass"
         if verdict == "revise":
             return "revise"
@@ -466,6 +661,39 @@ class OpsAgentRuntime:
         return "finish_readonly"
 
     def _finish_readonly_node(self, state: OpsState) -> Dict[str, Any]:
+        if state.get("environment") == "real":
+            real = state.get("real") or {}
+            suggestions = list(real.get("suggestions") or (state.get("evidence") or {}).get("suggestions") or [])
+            tl = _step(
+                state.get("timeline") or [],
+                "finish_readonly",
+                "真实监测环境只读诊断完成：仅输出诊断结论与人工处置建议，未执行任何变更",
+            )
+            self.store.append_audit(
+                actor=state.get("actor_name", "监测系统"),
+                role="system",
+                event="real_incident_diagnosed",
+                detail={
+                    "root_service": state.get("root_service"),
+                    "diagnosis": state.get("diagnosis"),
+                    "suggestions": suggestions,
+                    "readonly": True,
+                },
+                incident_id=state["incident_id"],
+                environment="real",
+            )
+            return {
+                "status": "diagnosed_readonly",
+                "lifecycle": "awaiting_human",
+                "result": {
+                    "ok": True,
+                    "mode": "readonly",
+                    "environment": "real",
+                    "message": state.get("diagnosis"),
+                    "suggestions": suggestions,
+                },
+                "timeline": tl,
+            }
         tl = _step(state.get("timeline") or [], "finish_readonly", "仅输出只读诊断结论，未执行任何高危写操作")
         self.store.append_audit(
             actor=state.get("actor_name", "user"),
@@ -473,15 +701,19 @@ class OpsAgentRuntime:
             event="incident_closed_readonly",
             detail={"root_service": state.get("root_service"), "diagnosis": state.get("diagnosis")},
             incident_id=state["incident_id"],
+            environment="sandbox",
         )
         return {
             "status": "diagnosed_readonly",
+            "lifecycle": "awaiting_human",
             "result": {"ok": True, "mode": "readonly", "message": state.get("diagnosis")},
             "timeline": tl,
         }
 
     def _approval_gate_node(self, state: OpsState) -> Dict[str, Any]:
         target_svc = str((state.get("proposed_args") or {}).get("service") or state["root_service"])
+        if state.get("environment") == "real":
+            raise RuntimeError("真实监测环境禁止创建写操作审批单")
         # LangGraph interrupt() 恢复时会重放当前节点：若已创建审批单，必须复用原 approval_id 与锁定的 expected_version，
         # 绝不能在恢复重放时重新读取已漂移的线上 ETag 或重复插入数据库。
         existing = self.store.get_approval_by_incident(state["incident_id"])
@@ -510,6 +742,7 @@ class OpsAgentRuntime:
                 "status": "pending",
                 "requested_by": state.get("actor_name", "ops-copilot"),
                 "expires_at": expires_at,
+                "environment": "sandbox",
             })
             self.store.append_audit(
                 actor=state.get("actor_name", "ops-copilot"),
@@ -526,6 +759,17 @@ class OpsAgentRuntime:
                 },
                 incident_id=state["incident_id"],
                 approval_id=approval_id,
+                environment="sandbox",
+            )
+            self._notify(
+                "approval_pending",
+                f"待审批变更：{target_svc}",
+                [
+                    f"演练事件：{state['incident_id']}",
+                    f"拟执行：{state['proposed_action']}，绑定配置版本 v{expected_ver}",
+                    f"审批单：{approval_id}，请在有效期内处理。",
+                ],
+                environment="sandbox",
             )
 
         # LangGraph 原生 interrupt()：挂起图执行并持久化状态，等待人工决策
@@ -542,7 +786,7 @@ class OpsAgentRuntime:
         tl = _step(
             state.get("timeline") or [],
             "approval_gate",
-            f"人工决策已到达：{decision.get('decision')}（审批人：{decision.get('actor_name', 'sre')}）",
+            f"人工决策已到达：{'批准' if str(decision.get('decision')).lower() == 'approve' else '拒绝'}（审批人：{decision.get('actor_name', 'sre')}）",
         )
         return {
             "approval_id": approval_id,
@@ -555,6 +799,18 @@ class OpsAgentRuntime:
 
     def _execute_action_node(self, state: OpsState) -> Dict[str, Any]:
         t0 = time.perf_counter()
+        if state.get("environment") == "real":
+            msg = "真实监测环境禁止执行回滚、限流、重启等写操作"
+            self.store.append_audit(
+                actor="系统", role="system", event="readonly_env_write_blocked",
+                detail={"reason": msg, "incident_id": state.get("incident_id", "")},
+                incident_id=state.get("incident_id", ""), environment="real",
+            )
+            return {
+                "status": "blocked_readonly_env",
+                "result": {"ok": False, "code": "readonly_environment", "message": msg},
+                "timeline": _step(state.get("timeline") or [], "execute_action", msg),
+            }
         decision = state.get("decision") or {}
         action = str(decision.get("decision") or "reject").lower()
         actor_name = str(decision.get("actor_name") or "sre")
@@ -586,6 +842,7 @@ class OpsAgentRuntime:
             )
             return {
                 "status": "rejected",
+                "lifecycle": "awaiting_human",  # 审批被拒绝不代表服务已恢复，事件仍需人工处置
                 "result": {"ok": False, "code": "rejected", "message": note},
                 "timeline": _step(state.get("timeline") or [], "execute_action", f"审批已拒绝：{note}"),
             }
@@ -604,6 +861,7 @@ class OpsAgentRuntime:
             )
             return {
                 "status": "blocked_rbac",
+                "lifecycle": "awaiting_human",
                 "result": {"ok": False, "code": "rbac_denied", "message": msg},
                 "timeline": _step(state.get("timeline") or [], "execute_action", msg),
             }
@@ -632,6 +890,7 @@ class OpsAgentRuntime:
             )
             return {
                 "status": "blocked_invalid_args",
+                "lifecycle": "awaiting_human",
                 "result": receipt,
                 "timeline": _step(state.get("timeline") or [], "execute_action", msg),
             }
@@ -668,6 +927,7 @@ class OpsAgentRuntime:
             )
             return {
                 "status": "blocked_version_conflict",
+                "lifecycle": "awaiting_human",
                 "result": {"ok": False, "code": "version_conflict", "message": msg, "expected_version": expected_ver, "live_version": live_ver},
                 "timeline": _step(state.get("timeline") or [], "execute_action", msg),
             }
@@ -689,6 +949,7 @@ class OpsAgentRuntime:
             )
             return {
                 "status": "failed",
+                "lifecycle": "failed",
                 "result": receipt,
                 "timeline": _step(state.get("timeline") or [], "execute_action", msg),
             }
@@ -735,6 +996,7 @@ class OpsAgentRuntime:
         )
         return {
             "status": "executed",
+            "lifecycle": "recovered" if post_check.get("status") == "healthy" else "observing",
             "result": receipt,
             "timeline": _step(
                 state.get("timeline") or [],
@@ -783,6 +1045,7 @@ class OpsAgentRuntime:
 
         status = "waiting_approval" if interrupted else str(out.get("status") or "diagnosed_readonly")
         evidence = dict(out.get("evidence") or {})
+        evidence["visible_tools"] = list(out.get("visible_tools") or [])
         evidence["war_room"] = {
             "architecture": "multi_agent_war_room",
             "roster": AGENT_ROSTER,
@@ -791,6 +1054,8 @@ class OpsAgentRuntime:
             "red_team_verdict": out.get("red_team_verdict") or "",
             "messages": out.get("war_room_messages") or [],
         }
+        scenario = SCENARIO_BY_ID.get(scenario_id) or {}
+        lifecycle = "waiting_approval" if interrupted else "awaiting_human"
         record = {
             "id": incident_id,
             "thread_id": thread_id,
@@ -806,6 +1071,11 @@ class OpsAgentRuntime:
             "timeline": out.get("timeline") or [],
             "result": out.get("result") or {},
             "evidence": evidence,
+            "environment": "sandbox",
+            "kind": "fault",
+            "title": scenario.get("title") or f"{alert_service} 故障事件",
+            "severity": scenario.get("severity") or "",
+            "lifecycle": out.get("lifecycle") or lifecycle,
         }
         self.store.upsert_incident(record)
         return {
@@ -814,6 +1084,74 @@ class OpsAgentRuntime:
             "visible_tools": out.get("visible_tools") or [],
             "war_room": evidence["war_room"],
         }
+
+    def run_real_diagnosis(self, incident_id: str, telemetry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """真实监测事件只读诊断：同一张多 Agent 图，证据只来自真实 HTTP 探测，不触碰模拟靶场。"""
+        base = self.store.get_incident(incident_id) or {}
+        svc = telemetry.get("service") or {}
+        name = str(svc.get("name") or base.get("alert_service") or "目标服务")
+        title = str(base.get("title") or f"{name} 异常")
+        thread_id = str(base.get("thread_id") or f"thr-real-{uuid.uuid4().hex[:10]}")
+        alert_text = str(base.get("alert_message") or telemetry.get("diagnosis") or title)
+        init_state: OpsState = {
+            "incident_id": incident_id,
+            "thread_id": thread_id,
+            "scenario_id": "",
+            "environment": "real",
+            "real": telemetry,
+            "alert_service": name,
+            "alert_message": alert_text,
+            "actor_role": "intern",
+            "actor_name": "监测系统",
+            "timeline": base.get("timeline") or [],
+        }
+        cfg = {"configurable": {"thread_id": thread_id}}
+        out = self.graph.invoke(init_state, config=cfg)
+        evidence = dict(out.get("evidence") or {})
+        evidence["environment"] = "real"
+        real_out = dict(out.get("real") or telemetry)
+        evidence["real"] = real_out
+        suggestions = list(real_out.get("suggestions") or evidence.get("suggestions") or [])
+        evidence["suggestions"] = suggestions
+        evidence["visible_tools"] = list(out.get("visible_tools") or [])
+        evidence.setdefault("planner", {"source": "rule-real-readonly", "fallback_reason": ""})
+        evidence["war_room"] = {
+            "architecture": "multi_agent_war_room",
+            "roster": AGENT_ROSTER,
+            "dispatched_agents": out.get("dispatch_agents") or [],
+            "debate_rounds": int(out.get("debate_round") or 0),
+            "red_team_verdict": out.get("red_team_verdict") or "",
+            "messages": out.get("war_room_messages") or [],
+            "readonly_environment": True,
+        }
+        record = dict(base)
+        record.update({
+            "id": incident_id,
+            "thread_id": thread_id,
+            "scenario_id": "",
+            "environment": "real",
+            "alert_service": name,
+            "alert_message": alert_text,
+            "actor_role": "intern",
+            "actor_name": "监测系统",
+            "status": str(out.get("status") or "diagnosed_readonly"),
+            "root_service": out.get("root_service") or name,
+            "diagnosis": out.get("diagnosis") or telemetry.get("diagnosis") or "",
+            "proposed_action": out.get("proposed_action") or "none",
+            "proposed_args": out.get("proposed_args") or {},
+            "timeline": out.get("timeline") or base.get("timeline") or [],
+            "result": out.get("result") or {},
+            "evidence": evidence,
+            "lifecycle": out.get("lifecycle") or "awaiting_human",
+            "kind": base.get("kind") or "unavailable",
+            "title": title,
+            "severity": base.get("severity") or "",
+            "service_id": base.get("service_id") or svc.get("id") or "",
+            "notes": base.get("notes") or [],
+            "created_at": base.get("created_at"),
+        })
+        self.store.upsert_incident(record)
+        return self.store.get_incident(incident_id)
 
     def _decision_result(
         self, approval_id: str, incident_id: str, result: Dict[str, Any]
@@ -833,7 +1171,7 @@ class OpsAgentRuntime:
         self.store.append_audit(
             actor=actor_name, role=normalize_role(actor_role), event="idempotent_replay",
             detail={"idempotency_key": apr["idempotency_key"], "approval_id": apr["id"]},
-            incident_id=apr["incident_id"], approval_id=apr["id"],
+            incident_id=apr["incident_id"], approval_id=apr["id"], environment="sandbox",
         )
         return self._decision_result(apr["id"], apr["incident_id"], replay)
 
@@ -864,18 +1202,41 @@ class OpsAgentRuntime:
         self.store.append_audit(
             actor=actor, role=role, event="approval_abandoned",
             detail={"reason": reason, "thread_id": apr["thread_id"], "idempotency_key": apr["idempotency_key"]},
-            incident_id=apr["incident_id"], approval_id=apr["id"],
+            incident_id=apr["incident_id"], approval_id=apr["id"], environment="sandbox",
         )
         inc = self.store.get_incident(apr["incident_id"])
         if inc and inc["status"] in ("waiting_approval", "pending"):
             inc["status"] = "graph_state_lost"
+            inc["lifecycle"] = "failed"
             inc["result"] = receipt
             self.store.upsert_incident(inc)
         return receipt
 
+    def invalidate_sandbox_approvals(self, reason: str = "故障演练环境已重置，旧审批单失效") -> int:
+        """演练重置：所有待决策的演练审批单作废，旧审批绝不能作用于重置后的新靶场。"""
+        now = _now_iso()
+        count = 0
+        for apr in self.store.list_approvals(500, environment="sandbox"):
+            if apr.get("status") not in ("pending", "deciding"):
+                continue
+            receipt = {"ok": False, "code": "sandbox_reset", "message": reason}
+            self.store.update_approval(apr["id"], "failed", decided_by="system", decision_note=reason, receipt=receipt)
+            self.store.append_audit(
+                actor="系统", role="system", event="approval_invalidated_on_reset",
+                detail={"approval_id": apr["id"], "reason": reason, "tool_name": apr["tool_name"], "service": apr["service"]},
+                incident_id=apr["incident_id"], approval_id=apr["id"], environment="sandbox",
+            )
+            inc = self.store.get_incident(apr["incident_id"])
+            if inc and inc.get("lifecycle") in ("waiting_approval", "awaiting_human", "diagnosing", "executing"):
+                self.store.update_incident(
+                    apr["incident_id"], status="invalidated_reset", lifecycle="closed", closed_at=now, result=receipt,
+                )
+            count += 1
+        return count
+
     def sweep_expired_approvals(self) -> List[Dict[str, Any]]:
         """惰性扫描：把超过 TTL 的待审批单置为 expired_timeout，并作废图状态已丢失的孤儿审批单。"""
-        expired = self.store.expire_due_approvals()
+        expired = self.store.expire_due_approvals(environment="sandbox")
         for apr in expired:
             self.store.append_audit(
                 actor="ops-copilot", role="system", event="approval_expired",
@@ -885,11 +1246,12 @@ class OpsAgentRuntime:
                     "expires_at": apr.get("expires_at"),
                     "idempotency_key": apr["idempotency_key"],
                 },
-                incident_id=apr["incident_id"], approval_id=apr["id"],
+                incident_id=apr["incident_id"], approval_id=apr["id"], environment="sandbox",
             )
             inc = self.store.get_incident(apr["incident_id"])
             if inc and inc["status"] == "waiting_approval":
                 inc["status"] = "expired_timeout"
+                inc["lifecycle"] = "awaiting_human"
                 inc["result"] = {
                     "ok": False,
                     "code": "approval_expired",
@@ -897,11 +1259,11 @@ class OpsAgentRuntime:
                 }
                 self.store.upsert_incident(inc)
 
-        for apr in self.store.list_approvals(200, status="pending"):
+        for apr in self.store.list_approvals(200, status="pending", environment="sandbox"):
             if not self._graph_thread_alive(apr["thread_id"]):
                 self._abandon_approval(
                     apr,
-                    "服务重启导致 LangGraph 检查点丢失，该审批单已无法恢复执行，已自动作废；请重新发起故障应急",
+                    "检查点缺失或无法恢复，该审批单已无法恢复执行，已自动作废；请重新发起故障应急",
                 )
         return expired
 
@@ -917,9 +1279,25 @@ class OpsAgentRuntime:
         apr = self.store.get_approval(approval_id)
         if not apr:
             raise KeyError(f"审批单不存在: {approval_id}")
+        role = normalize_role(actor_role)
+        if (apr.get("environment") or "sandbox") != "sandbox":
+            return self._decision_result(approval_id, apr["incident_id"], {
+                "ok": False, "code": "readonly_environment",
+                "message": "真实监测环境禁止执行变更，只允许只读诊断与人工处置",
+            })
+        # 执行层 RBAC：无审批权限的角色（实习研发）不能批准也不能拒绝，审批单保持原状态
+        if not can_approve(role):
+            msg = f"越权拦截：角色 {role} 无权审批或执行该变更"
+            self.store.append_audit(
+                actor=actor_name, role=role, event="rbac_approval_blocked",
+                detail={"approval_id": approval_id, "reason": msg, "requested_decision": decision},
+                incident_id=apr["incident_id"], approval_id=approval_id, environment="sandbox",
+            )
+            return self._decision_result(approval_id, apr["incident_id"], {
+                "ok": False, "code": "rbac_denied", "message": msg,
+            })
 
         decision = (decision or "").strip().lower()
-        role = normalize_role(actor_role)
         if decision not in ("approve", "reject"):
             return self._decision_result(approval_id, apr["incident_id"], {
                 "ok": False,
@@ -978,17 +1356,18 @@ class OpsAgentRuntime:
             inc = self.store.get_incident(apr["incident_id"])
             if inc:
                 inc["status"] = "expired_timeout"
+                inc["lifecycle"] = "awaiting_human"
                 inc["result"] = {"ok": False, "code": "approval_expired", "message": msg}
                 self.store.upsert_incident(inc)
             return self._decision_result(approval_id, apr["incident_id"], {
                 "ok": False, "code": "approval_expired", "message": msg,
             })
 
-        # 4.5) 图状态存活校验：服务重启后 MemorySaver 丢失，审批单必须显式作废而不是让值班员反复点不动
+        # 4.5) 图状态存活校验：检查点缺失/损坏时审批单必须显式作废而不是让值班员反复点不动
         if not self._graph_thread_alive(apr["thread_id"]):
             receipt = self._abandon_approval(
                 apr,
-                "服务重启导致 LangGraph 检查点丢失，该审批单已无法恢复执行，已自动作废；请重新发起故障应急",
+                "检查点缺失或无法恢复，该审批单已无法恢复执行，已自动作废；请重新发起故障应急",
                 actor=actor_name, role=role,
             )
             return self._decision_result(approval_id, apr["incident_id"], receipt)
@@ -1064,6 +1443,7 @@ class OpsAgentRuntime:
         inc = self.store.get_incident(apr["incident_id"])
         if inc:
             inc["status"] = str(out.get("status") or inc["status"])
+            inc["lifecycle"] = str(out.get("lifecycle") or inc.get("lifecycle") or "awaiting_human")
             inc["timeline"] = out.get("timeline") or inc["timeline"]
             inc["result"] = out.get("result") or {}
             self.store.upsert_incident(inc)

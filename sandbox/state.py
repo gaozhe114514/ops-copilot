@@ -156,6 +156,31 @@ class SandboxCluster:
             svc = self._services.get(name)
             return deepcopy(svc) if svc else None
 
+    def export_state(self) -> Dict[str, Any]:
+        """导出可序列化的靶场快照（供进程重启后恢复到同一演练状态，旧审批不会误作用于基线集群）。"""
+        with self._lock:
+            return {
+                "active_scenario": self._active_scenario,
+                "services": {k: v.to_dict() for k, v in self._services.items()},
+            }
+
+    def restore(self, data: Dict[str, Any]) -> bool:
+        """从快照恢复；结构不合法时保持基线状态并返回 False。"""
+        try:
+            names = set(ServiceState.__dataclass_fields__.keys())
+            services: Dict[str, ServiceState] = {}
+            for key, item in (data.get("services") or {}).items():
+                fields = {n: item[n] for n in names if n in item}
+                services[key] = ServiceState(**fields)
+            if not services:
+                return False
+            with self._lock:
+                self._services = services
+                self._active_scenario = data.get("active_scenario")
+            return True
+        except Exception:
+            return False
+
     def list_services(self) -> List[Dict[str, Any]]:
         with self._lock:
             return [v.to_dict() for v in self._services.values()]

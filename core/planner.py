@@ -12,18 +12,76 @@ DEFAULT_LLM_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_LLM_MODEL = "gpt-4o-mini"
 DEFAULT_LLM_TIMEOUT = 10.0
 
+# 运行时配置覆盖（由系统设置 model 分类持久化后应用；为 None 时沿用环境变量，保持单测隔离）
+_RUNTIME_CONFIG: Optional[Dict[str, Any]] = None
+
+
+def set_runtime_config(cfg: Optional[Dict[str, Any]]) -> None:
+    global _RUNTIME_CONFIG
+    _RUNTIME_CONFIG = dict(cfg) if cfg is not None else None
+
+
+def runtime_config() -> Optional[Dict[str, Any]]:
+    return dict(_RUNTIME_CONFIG) if _RUNTIME_CONFIG is not None else None
+
 
 def planner_status() -> Dict[str, Any]:
     """返回当前规划器模式与配置状态（不泄露密钥）。"""
     api_key = (os.environ.get("OPS_LLM_API_KEY") or "").strip()
-    mode_env = (os.environ.get("OPS_LLM_MODE") or "").strip().lower()
-    use_llm = bool(api_key) and mode_env != "rule"
+    if _RUNTIME_CONFIG is not None:
+        requested = str(_RUNTIME_CONFIG.get("mode") or "rule").strip().lower()
+        model_name = str(_RUNTIME_CONFIG.get("model") or DEFAULT_LLM_MODEL).strip()
+        base_url = str(_RUNTIME_CONFIG.get("base_url") or DEFAULT_LLM_BASE_URL).strip()
+        use_llm = bool(api_key) and requested == "llm"
+        mode = "llm" if use_llm else "rule"
+        if requested == "llm" and not api_key:
+            mode = "rule"
+    else:
+        mode_env = (os.environ.get("OPS_LLM_MODE") or "").strip().lower()
+        use_llm = bool(api_key) and mode_env != "rule"
+        requested = "llm" if use_llm else "rule"
+        model_name = (os.environ.get("OPS_LLM_MODEL") or DEFAULT_LLM_MODEL).strip() if use_llm else "deterministic-rule-v1"
+        base_url = (os.environ.get("OPS_LLM_BASE_URL") or DEFAULT_LLM_BASE_URL).strip() if use_llm else ""
+        mode = "llm" if use_llm else "rule"
     return {
-        "mode": "llm" if use_llm else "rule",
+        "mode": mode,
+        "requested_mode": requested,
         "configured": bool(api_key),
-        "model": (os.environ.get("OPS_LLM_MODEL") or DEFAULT_LLM_MODEL).strip() if use_llm else "deterministic-rule-v1",
-        "base_url": (os.environ.get("OPS_LLM_BASE_URL") or DEFAULT_LLM_BASE_URL).strip() if use_llm else "",
+        "key_configured": bool(api_key),
+        "model": model_name if (use_llm or _RUNTIME_CONFIG is not None) else "deterministic-rule-v1",
+        "base_url": base_url,
+        "degrade_reason": "未配置环境变量 OPS_LLM_API_KEY，已使用离线规则诊断" if (requested == "llm" and not api_key) else "",
+        "provider": "openai-compatible",
     }
+
+
+def test_llm_connection(
+    llm_caller: Optional[Callable[..., str]] = None,
+    base_url: Optional[str] = None,
+    model: Optional[str] = None,
+) -> Dict[str, Any]:
+    """用一次最小请求测试模型服务连通性；密钥只来自环境变量。可传入表单里尚未保存的地址与模型。"""
+    import time as _time
+
+    api_key = (os.environ.get("OPS_LLM_API_KEY") or "").strip()
+    if not api_key:
+        return {"ok": False, "error": "未配置环境变量 OPS_LLM_API_KEY，无法调用大模型", "model": "", "latency_ms": 0}
+    cfg = _RUNTIME_CONFIG or {}
+    base_url = str(base_url or cfg.get("base_url") or os.environ.get("OPS_LLM_BASE_URL") or DEFAULT_LLM_BASE_URL).strip()
+    model = str(model or cfg.get("model") or os.environ.get("OPS_LLM_MODEL") or DEFAULT_LLM_MODEL).strip()
+    if not (base_url.startswith("http://") or base_url.startswith("https://")):
+        return {"ok": False, "error": "模型服务地址必须以 http:// 或 https:// 开头", "model": model, "latency_ms": 0}
+    caller = llm_caller or _call_openai_compat
+    started = _time.perf_counter()
+    try:
+        raw = caller("你是连通性测试助手，只输出 JSON。", '请原样返回 JSON：{"ok": true}', api_key, base_url, model, 8.0)
+        elapsed = int((_time.perf_counter() - started) * 1000)
+        if raw is None:
+            raise ValueError("模型返回空响应")
+        return {"ok": True, "model": model, "base_url": base_url, "latency_ms": elapsed, "message": "模型服务连接成功"}
+    except Exception as e:  # 不泄露密钥或请求头
+        return {"ok": False, "model": model, "base_url": base_url, "latency_ms": int((_time.perf_counter() - started) * 1000),
+                "error": f"{type(e).__name__}: {str(e)[:160]}"}
 
 
 def deterministic_plan(alert_service: str, evidence: Dict[str, Any]) -> Dict[str, Any]:

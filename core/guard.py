@@ -25,6 +25,20 @@ RATE_LIMIT_MIN_QPS = 100
 RATE_LIMIT_MAX_QPS = 10000
 DEFAULT_APPROVAL_TTL_SECONDS = 900
 
+# 运行时覆盖（由系统设置 approval.ttl_seconds 应用；未设置时沿用环境变量/默认值，便于单测隔离）
+_RUNTIME_TTL_SECONDS: Optional[int] = None
+
+
+def set_runtime_approval_ttl(seconds: Optional[int]) -> None:
+    global _RUNTIME_TTL_SECONDS
+    if seconds is None:
+        _RUNTIME_TTL_SECONDS = None
+        return
+    value = int(seconds)
+    if value <= 0:
+        raise ValueError("审批有效期必须大于 0")
+    _RUNTIME_TTL_SECONDS = value
+
 
 class ArgValidationError(ValueError):
     """写操作参数非法：可安全拒绝，不需要回滚任何线上状态。"""
@@ -37,7 +51,9 @@ class ArgValidationError(ValueError):
 
 
 def approval_ttl_seconds() -> int:
-    """审批单有效期（秒），默认 15 分钟；超时未决策则自动作废，避免陈旧审批被翻出来执行。"""
+    """审批单有效期（秒）：优先系统设置覆盖值，其次环境变量，默认 15 分钟。"""
+    if _RUNTIME_TTL_SECONDS is not None:
+        return _RUNTIME_TTL_SECONDS
     raw = os.environ.get("OPS_APPROVAL_TTL_SECONDS", "").strip()
     if not raw:
         return DEFAULT_APPROVAL_TTL_SECONDS

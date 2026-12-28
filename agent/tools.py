@@ -46,7 +46,6 @@ class OpsToolkit:
         self._explicit_url = (yanju_mcp_url or "").strip()
         self._runtime_mode: Optional[str] = None
         self._runtime_endpoint: str = ""
-        self._runtime_token: str = ""
         self._client: Optional[MCPClient] = None
         self._client_lock = RLock()
         self._runbook_cache: Dict[str, Dict[str, Any]] = {}
@@ -56,18 +55,23 @@ class OpsToolkit:
     # ---- MCP 连接管理 ----
 
     def _build_client(self) -> Optional[MCPClient]:
+        token = (os.environ.get("YANJU_MCP_TOKEN") or "").strip()
         if self._runtime_mode is not None:
             if self._runtime_mode == "off":
                 return None
             if self._runtime_mode == "http" and self._runtime_endpoint:
-                return MCPClient.http(self._runtime_endpoint, token=self._runtime_token)
+                return MCPClient.http(self._runtime_endpoint, token=token)
             if self._runtime_mode == "demo":
                 return MCPClient.stdio(
                     [sys.executable, "-u", "-m", "mcp_servers.yanju_mock"],
                     cwd=str(REPO_ROOT),
                 )
-            if self._runtime_mode == "stdio" and self._runtime_endpoint:
-                argv = shlex.split(self._runtime_endpoint, posix=(os.name != "nt"))
+            if self._runtime_mode == "stdio":
+                # 本地 stdio 只允许管理员通过环境变量预配置的受信任命令，网页不能提交任意本地命令
+                cmd = (os.environ.get("YANJU_MCP_CMD") or "").strip()
+                if not cmd:
+                    return None
+                argv = shlex.split(cmd, posix=(os.name != "nt"))
                 if os.name == "nt":
                     argv = [a[1:-1] if len(a) > 1 and a[0] == a[-1] == '"' else a for a in argv]
                 return MCPClient.stdio(argv, cwd=str(REPO_ROOT))
@@ -77,9 +81,13 @@ class OpsToolkit:
         return MCPClient.from_env(repo_root=REPO_ROOT)
 
     def configure_mcp(self, mode: str, endpoint: str = "", token: str = "") -> Dict[str, Any]:
-        """运行时配置并测试连接「言据」MCP 服务。"""
+        """运行时配置并测试连接「言据」MCP 服务。
+
+        - http：只接受管理员/用户填写的 http(s) 地址做连接测试，令牌只从 YANJU_MCP_TOKEN 读取；
+        - stdio：只使用管理员环境变量 YANJU_MCP_CMD 预配置的命令，不接受网页传入任意命令；
+        - demo：仓库内置模拟服务；off：关闭，回退内置规范。
+        """
         ep = (endpoint or "").strip()
-        tk = (token or "").strip()
         with self._client_lock:
             self._reset_client()
             self._runbook_cache.clear()
@@ -89,24 +97,27 @@ class OpsToolkit:
             if mode == "off":
                 self._runtime_mode = "off"
                 self._runtime_endpoint = ""
-                self._runtime_token = ""
                 return {"ok": True, "status": self.mcp_status()}
 
             if mode == "http":
                 if not (ep.startswith("http://") or ep.startswith("https://")):
                     self.last_mcp_error = "请输入以 http:// 或 https:// 开头的 MCP 地址"
                     return {"ok": False, "error": self.last_mcp_error, "status": self.mcp_status()}
+                self._runtime_endpoint = ep
             elif mode == "stdio":
-                if not ep:
-                    self.last_mcp_error = "请输入本地 MCP 启动命令"
+                if not (os.environ.get("YANJU_MCP_CMD") or "").strip():
+                    self.last_mcp_error = "本地 stdio 连接需管理员预先配置环境变量 YANJU_MCP_CMD（受信任命令），网页不执行任意本地命令"
+                    self._runtime_mode = "stdio"
+                    self._runtime_endpoint = ""
                     return {"ok": False, "error": self.last_mcp_error, "status": self.mcp_status()}
-            elif mode != "demo":
+                self._runtime_endpoint = ""
+            elif mode == "demo":
+                self._runtime_endpoint = ""
+            else:
                 self.last_mcp_error = f"不支持的连接模式: {mode}"
                 return {"ok": False, "error": self.last_mcp_error, "status": self.mcp_status()}
 
             self._runtime_mode = mode
-            self._runtime_endpoint = ep
-            self._runtime_token = tk
             try:
                 client = self._build_client()
                 if client is None:
@@ -119,7 +130,7 @@ class OpsToolkit:
                 return {"ok": True, "tools": self._tools_cache, "status": self.mcp_status()}
             except Exception as e:
                 self._reset_client()
-                self.last_mcp_error = str(e)
+                self.last_mcp_error = str(e)[:240]
                 return {"ok": False, "error": self.last_mcp_error, "status": self.mcp_status()}
 
     def _ensure_client(self) -> Optional[MCPClient]:
@@ -165,7 +176,7 @@ class OpsToolkit:
             "connected": bool(client is not None and client.alive),
             "mode": mode,
             "endpoint": endpoint,
-            "has_token": bool(self._runtime_token or (os.environ.get("YANJU_MCP_TOKEN") or "").strip()),
+            "has_token": bool((os.environ.get("YANJU_MCP_TOKEN") or "").strip()),
             "transport": client.label if client is not None else "",
             "server": (client.server_info.get("name") if client is not None else "") or "",
             "server_version": (client.server_info.get("version") if client is not None else "") or "",

@@ -96,14 +96,29 @@ def red_team_audit(
     blackboard: Dict[str, Any],
     debate_round: int,
     can_execute_fn: Any,
+    environment: str = "sandbox",
 ) -> Dict[str, Any]:
     """
     安全红队独立审查逻辑：
-    1. 级联误杀拦截：若拓扑专家已发现下游根因服务异常，但止血方案仍指向表象告警服务 → 驳回 (revise)
-    2. RBAC 越权硬拦截：无写工具权限的角色 → 拦截降级只读 (blocked_rbac)
-    3. 误报/无需写操作 → 放行只读结案 (readonly_pass)
-    4. 合规写操作 → 附风险评级与 Runbook 核对结论，放行进入人工审批 (pass)
+    1. 真实监测环境硬约束：只允许只读诊断与人工处置建议，任何写操作提案都会被拦截
+    2. 级联误杀拦截：若拓扑专家已发现下游根因服务异常，但止血方案仍指向表象告警服务 → 驳回 (revise)
+    3. RBAC 越权硬拦截：无写工具权限的角色 → 拦截降级只读 (blocked_rbac)
+    4. 误报/无需写操作 → 放行只读结案 (readonly_pass)
+    5. 合规写操作 → 附风险评级与 Runbook 核对结论，放行进入人工审批 (pass)
     """
+    if (environment or "sandbox") == "real":
+        if proposed_action != "none":
+            return {
+                "verdict": "blocked_readonly_env",
+                "risk_level": "high",
+                "reason": "真实监测环境只允许只读诊断与人工处置建议，禁止执行回滚、限流、重启等任何写操作，提案已拦截。",
+            }
+        return {
+            "verdict": "readonly_pass",
+            "risk_level": "low",
+            "reason": "真实监测环境仅执行只读诊断：未提议任何变更，处置建议已通过安全审查，交由值班人员人工处理。",
+        }
+
     if proposed_action == "none":
         return {
             "verdict": "readonly_pass",
