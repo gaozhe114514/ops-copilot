@@ -148,13 +148,36 @@ function notesHtml(inc) {
   return `<div class="block"><div class="block-title">处理记录</div><div class="notes-list">${notes.map(n => `<div class="note-row"><div class="note-meta">${esc(n.actor || '值班人员')} · ${esc(fmtDateTime(n.at))} · ${n.kind === 'ack' ? '确认事件' : (n.kind === 'close' ? '归档' : '补充说明')}</div>${esc(n.note || '')}</div>`).join('')}</div></div>`;
 }
 
+function safetyBriefHtml(inc) {
+  const meta = inc.war_room_meta || {};
+  const msgs = inc.war_room_view || [];
+  const rounds = Number(meta.debate_rounds || 0);
+  const verdict = meta.red_team_verdict || '';
+  if (inc.environment === 'real') return '';
+  if (rounds > 0) {
+    const rejectMsg = msgs.find(m => (m.agent_id === 'red_team' || m.team === 'red') && m.verdict === 'revise');
+    const summary = rejectMsg
+      ? rejectMsg.content.replace(/^【[^】]+】\s*/, '')
+      : `安全红队拦截了首轮风险方案并推动蓝方完成 ${rounds} 轮纠偏。`;
+    return `<div class="block"><div class="block-title">安全审查关键纠偏</div>
+      <div class="notice warn">${esc(summary)} <a href="#/incidents/${esc(inc.id)}?tab=safety" style="margin-left:6px;white-space:nowrap">查看两轮审查详情 →</a></div></div>`;
+  }
+  if (verdict === 'blocked_rbac') {
+    return `<div class="block"><div class="block-title">安全审查拦截</div>
+      <div class="notice warn">安全红队已按角色权限红线拦截高危写操作，当前仅输出只读报告。<a href="#/incidents/${esc(inc.id)}?tab=safety" style="margin-left:6px;white-space:nowrap">查看审查记录 →</a></div></div>`;
+  }
+  return '';
+}
+
 function tabOverview(inc) {
+  const steps = inc.timeline || [];
   return `<div class="detail-panel">
     <div class="block"><div class="block-title">诊断结论</div><div class="diag-text">${esc(inc.diagnosis_label || inc.diagnosis || '诊断尚未完成')}</div></div>
     <div class="block"><div class="block-title">关键证据</div>${keyEvidenceHtml(inc)}</div>
     <div class="block"><div class="block-title">建议处理</div>${suggestionHtml(inc)}</div>
-    <div class="block"><div class="block-title">事件时间线</div>${timelineHtml(inc)}</div>
+    ${safetyBriefHtml(inc)}
     ${notesHtml(inc)}
+    ${steps.length ? `<div class="block"><details class="raw"><summary>查看事件时间线（${steps.length} 步）</summary><div style="margin-top:10px">${timelineHtml(inc)}</div></details></div>` : ''}
   </div>`;
 }
 
@@ -462,9 +485,20 @@ function approvalSideHtml(apr, inc, opts) {
     else if (apr.category === 'version_conflict') msg = (apr.decision_note_label || apr.receipt_message_label || '配置版本已发生变化，审批被拦截。') + ' 未执行任何变更。';
     else if (apr.category === 'expired') msg = apr.decision_note_label || '审批单已超过有效期自动作废，未执行任何变更。';
     else msg = (apr.decision_note_label || apr.receipt_message_label || '该审批单已失效，未执行任何变更。');
+    let verifyMini = '';
+    if (apr.category === 'executed' && inc && inc.result && inc.result.pre_verification && inc.result.post_verification) {
+      const pre = inc.result.pre_verification;
+      const post = inc.result.post_verification;
+      const vRows = [];
+      if (pre.error_rate_pct != null && post.error_rate_pct != null) vRows.push(`<div class="row"><span class="k">错误率</span><span class="v mono">${esc(pre.error_rate_pct)}% → ${esc(post.error_rate_pct)}%</span></div>`);
+      if (pre.p99_ms != null && post.p99_ms != null) vRows.push(`<div class="row"><span class="k">P99 延迟</span><span class="v mono">${esc(pre.p99_ms)} → ${esc(post.p99_ms)} ms</span></div>`);
+      if (pre.status && post.status) vRows.push(`<div class="row"><span class="k">复检状态</span><span class="v">${esc(rawServiceStatus(pre.status))} → ${esc(rawServiceStatus(post.status))}</span></div>`);
+      if (vRows.length) verifyMini = `<div class="side-kv">${vRows.join('')}</div>`;
+    }
     html += `<div class="side-kicker">${statusHtml(apr.status, apr.status_label)}</div>
       <div class="side-title">${esc(titles[apr.category] || apr.status_label)}</div>
       <div class="side-diff">${esc(actionTitle(apr))} · ${esc(apr.change_summary)}</div>
+      ${verifyMini}
       <div class="side-msg">${esc(msg)}</div>`;
   }
   html += `<details class="side-more"><summary>更多操作</summary><div class="param-edit">

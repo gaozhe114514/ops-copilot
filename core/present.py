@@ -444,7 +444,7 @@ def humanize_text(text: Any) -> str:
         s = s.replace(code, VERDICT_LABELS[code])
     s = s.replace("ETag", "配置版本").replace("Runbook", "应急规范")
     s = s.replace("builtin-runbook", "内置规范").replace("yanju-mcp", "言据知识库").replace("yanju-mock", "言据模拟服务")
-    s = s.replace("HITL 审批", "人工审批").replace("HITL", "人工审批").replace("RBAC 可见工具", "角色可见工具").replace("RBAC", "角色权限")
+    s = s.replace("HITL 审批", "人工审批").replace("HITL", "人工审批").replace("RBAC 权限红线", "角色权限红线").replace("RBAC 可见工具", "角色可见工具").replace("RBAC", "角色权限")
     for raw, cn in (("healthy", "正常"), ("degraded", "降级"), ("critical", "严重异常")):
         s = re.sub(rf"状态恢复为\s*{raw}", f"状态恢复为「{cn}」", s)
         s = re.sub(rf"复检状态\s*{raw}", f"复检状态「{cn}」", s)

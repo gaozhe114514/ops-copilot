@@ -422,7 +422,8 @@ class TestIncidentDetailApprovalAndRecovery(_ApiBase):
             intern_res = self.drill(c, "bad_release_slow_sql", role="intern", name="实习研发")
             self.assertIsNone(intern_res["pending_approval"])
             self.assertEqual(intern_res["incident"]["status"], "diagnosed_readonly")
-            self.assertIn("RBAC", intern_res["incident"]["diagnosis_label"])
+            self.assertIn("RBAC", intern_res["incident"]["diagnosis"])
+            self.assertIn("角色权限", intern_res["incident"]["diagnosis_label"])
             self.assertEqual(intern_res["incident"]["lifecycle"], "awaiting_human")
 
             # 2) 版本漂移：409 硬拦截，事件回到待人工处理（审批失败 ≠ 服务已恢复）

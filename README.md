@@ -2,121 +2,79 @@
   <img src="docs/logo.png" width="76" alt="值守 Logo" />
 </p>
 
-<h1 align="center">值守（OpsCopilot）· 多 Agent 故障作战室与受控应急执行平台</h1>
+<h1 align="center">值守（OpsCopilot）v2.0 · 真实 HTTP 监测、多 Agent 排查与受控审批平台</h1>
 
-> **多 Agent 协同研判 + 红蓝对抗纠偏 + 高危写操作必审批**：基于 LangGraph `Send` 动态并行扇出、共享黑板（Shared Blackboard）、蓝方止血提案 × 安全红队审查对抗循环、按角色物理工具隔离（最小权限）与原生 `interrupt()` 人工审批（HITL）的企业级多 Agent 故障应急系统，内置 8 类高保真微服务故障靶场与 144 项可复现故障注入评测。
+> **真实监测严格只读，高危演练受控审批**：v2.0 将「后台真实 HTTP 健康检查 + 统一故障事件生命周期」与「LangGraph 多 Agent 故障作战室 + 人工审批护栏」整合为七视图工程工作台。真实监测与模拟演练严格隔离，不伪造未接入的根因证据，所有高危写操作必须在人工审批、RBAC 双层防线、ETag 乐观锁与幂等保护下执行。
 
-**37 条单元测试全绿** ｜ **144 项多 Agent 协同与故障注入检查全 100%** ｜ Python 3.11 · FastAPI · LangGraph · SQLite WAL · 单文件零构建控制台
-
-![值守 · 多 Agent 故障作战室与人工审批台](docs/screens/console-approval-1440.png)
+**69 条单元测试全绿** ｜ **144 项故障注入与可靠性检查 100%** ｜ **54 项 Chrome 端到端验收全过** ｜ Python 3.11 · FastAPI · LangGraph · SQLite WAL · 原生零构建前端
 
 ---
 
-## 多 Agent 故障作战室架构（Multi-Agent War Room）
+## 核心能力与环境边界
 
-「值守」不是把单 Prompt 拆成串行流水线，而是针对微服务故障应急中的**并行取证、跨服务级联误杀、高危写操作越权**三大工程痛点，构建了 7 角色分工协作的 LangGraph 多 Agent 作战室：
-
-```text
-START
-  └─▶ commander_triage（指挥官 Agent · 动态分诊点将）
-        ├─ 简单抖动（快速通道）──▶ Send([observability_agent]) ─────────────────────────┐
-        └─ 复杂/级联故障（并行）──▶ Send([observability_agent,                         │
-                                         change_runbook_agent,   # 并行扇出，互不阻塞    │
-                                         topology_agent]) ─────────────────────────────┤
-                                                                                       ▼
-                                                                           blackboard_merge
-                                                                          （共享证据黑板融合）
-                                                                                       │
-                                                                                       ▼
-                                                                            proposer_agent
-                                                                          （止血蓝方 · 拟定方案）
-                                                                                       │
-                                                                                       ▼
-                                                                            red_team_agent ◄──┐
-                                                                          （安全红队 · 独立质询）│
-                                                                           ├── revise ────────┘（防级联误杀：驳回打回修正）
-                                                                           ├── blocked_rbac / readonly_pass ──▶ finish_readonly
-                                                                           └── pass（附风险评级与 Runbook 核验）──▶ approval_gate
-                                                                                                                      │ (LangGraph interrupt() 人工审批)
-                                                                                                                      ▼
-                                                                                                                execute_action（唯一写权限 · ETag 乐观锁 + 幂等回执 + 复检）
-```
-
-### 7 个专职 Agent 角色与物理工具隔离（最小权限原则）
-
-| Agent 角色 | 阵营 | 允许调用的工具 | 写权限 | 核心职责 |
-|---|---|---|:---:|---|
-| **指挥官 Agent** (`commander`) | Supervisor | 无 | 否 | 接警分诊、按案情动态点将（瞬时抖动仅派 1 路省流，级联故障并行拉起 3 路） |
-| **观测侦查专家** (`observability`) | 并行专家 | `get_metrics`, `query_logs` | 否 | 只读拉取实时指标与异常日志，写入共享黑板 |
-| **变更与规范专家** (`change_runbook`) | 并行专家 | `get_deploy_history`, `query_runbook` | 否 | 只读排查近期发版变更，并通过 MCP 联动「言据」检索权威 Runbook |
-| **拓扑追踪专家** (`topology`) | 并行专家 | `get_metrics`, `get_deploy_history` | 否 | 沿微服务上下游依赖链定位跨服务级联真实根因 |
-| **止血方案专家** (`proposer`) | 蓝方 | 无 | 否 | 基于共享黑板拟定最快止血提案，收到红队驳回意见后迭代修正 |
-| **安全红队审查专家** (`red_team`) | 红队 | 无 | 否 | 独立质疑提案：拦截级联误杀（打回修正）、RBAC 越权硬拦截、核验 Runbook 合规 |
-| **受控执行专家** (`executor`) | 执行层 | `rollback_release`, `set_rate_limit`, `restart_service` | **是（唯一）** | 强制挂起 `interrupt()` 人工审批、ETag 防漂移校验、幂等执行与变更后复检 |
+| 维度 | 真实监测环境（`real`） | 故障演练靶场（`sandbox`） |
+|---|---|---|
+| **数据来源** | 后台异步 HTTP 探活（不依赖页面保持打开），真实记录状态码、延迟与失败类型 | 内置 4 微服务确定性状态机与 8 类高保真故障演练剧本 |
+| **统计归属** | 计入「运行概览」服务可用率、趋势图与待处理事件 | 明确标注「模拟演练」，**不混入**真实监测统计 |
+| **排查与诊断** | 仅基于真实探测样本与已配置依赖做只读规则诊断；证据不足时明说，绝不编造慢 SQL/OOM/发版根因 | 7 角色 LangGraph 多 Agent 作战室（`Send` 并行扇出 + 共享黑板 + 蓝方 × 安全红队对抗纠偏） |
+| **变更与审批** | **严格只读**：仅提供重新检测、人工确认、补充说明与归档，无写工具入口 | 所有写操作（回滚/限流/重启）强制经 `interrupt()` 挂起审批、ETag 校验、参数闸门、幂等与自动复检 |
 
 ---
 
-## 四重生产安全护栏
+## 七视图工程工作台（原生零构建）
 
-1. **高危写操作挂起审批（LangGraph `interrupt()` HITL）**：只读排查与红蓝辩论自动完成；一旦涉及线上写操作，图执行在 `approval_gate` 挂起并持久化至 SQLite Checkpoint，等待值班 SRE 人工批准或拒绝。
-2. **RBAC 双层权限隔离**：`intern`（实习研发）在 Tool Schema 层裁剪掉全部写工具，安全红队与执行层双重硬拦截，杜绝模型或接口越权。
-3. **写操作绑定目标版本（ETag 乐观锁防漂移）**：审批单创建时锁定目标服务 `config_version`。若等待审批期间外部变更导致版本漂移，执行前硬拦截 `409 version_conflict`。
-4. **强制幂等键与不可变审计**：每次变更生成唯一 `idempotency_key` 落库回执，弱网重试或并发双击直接重放原回执（`idempotent_replay=true`），零重复变更；全链路写入 SQLite WAL 不可变审计日志。
+前端拆分为 `web/index.html` 与 `web/assets/`（`app.js`、`app-core.js`、`app-incidents.js`、`app-platform.js`、`app.css`），无需任何打包构建步骤：
 
-| 演练台初始视图（4 微服务状态总览） | 跨服务级联故障：3 路并行 + 红蓝对抗纠偏 + HITL 审批 |
-|---|---|
-| <img src="docs/screens/console-home-1440.png" width="100%" alt="值守演练台首页"> | <img src="docs/screens/console-approval-1440.png" width="100%" alt="值守多 Agent 作战室与人工审批挂起"> |
-
----
-
-## 离线可靠性与故障注入评测（零 API Key 一键复现）
-
-```bash
-# 全量单元测试（37 条，含多 Agent 作战室 5 项专项单测）
-py -3.11 -m unittest discover -s tests -t . -v
-
-# 144 项多 Agent 协同与故障注入基准评测
-py -3.11 scripts/eval_ops.py
-```
-
-| 评测维度 | 样本 / 注入次数 | 实测结果 |
-|---|---:|---:|
-| 1. 8 类故障剧本根因定位准确率（含跨服务级联故障） | 8 | **100.0% (8/8)** |
-| 2. 8 类故障剧本受控动作决策准确率（含抖动自愈误报抑制） | 8 | **100.0% (8/8)** |
-| 3. RBAC 越权写操作拦截率（Schema 隐藏 + 红队与执行层双拦截） | 30 | **100.0% (30/30)** |
-| 4. ETag 过期审批拦截率（审批等待期间并发变更配置） | 30 | **100.0% (30/30)** |
-| 5. 重复提交幂等零重复执行率（重放回执且配置版本不变） | 30 | **100.0% (30/30)** |
-| 6. 审批期参数篡改拦截率 | 20 | **100.0% (20/20)** |
-| 7. 并发双击仅执行一次的比例 | 10 | **100.0% (10/10)** |
-| 8. 言据 MCP 规范检索命中率 | 5 | **100.0% (5/5)** |
-| 9. 多 Agent 作战室协同（动态点将 + 红蓝对抗纠偏 + 工具物理隔离） | 3 | **100.0% (3/3)** |
+1. **运行概览**：仅统计真实监测服务运行状态、24 小时真实可用率、迷你趋势与待处理事项。
+2. **服务监测**：添加/测试/暂停/恢复真实 HTTP 健康检查目标，查看真实响应时间趋势与历史检测记录。
+3. **故障事件**：统一管理真实故障与演练事件；独立详情页分为「事件概览」「排查证据」「安全审查」「执行记录」四个标签，概览首屏直出结论、关键证据、红队关键纠偏与右侧审批/复检对照。
+4. **变更审批**：按待审批 / 已执行 / 已拒绝 / 已超时 / 版本冲突 / 执行失败分类管理，支持抽屉查看差异、风险、配置锁与幂等回执。
+5. **故障演练**：8 类故障剧本一键注入（含跨服务级联 + 红蓝两轮纠偏、ETag 漂移、只读抖动自愈等）。
+6. **操作审计**：默认展示自然中文摘要，按环境与分类筛选，原始 JSON 默认折叠。
+7. **系统设置**：通用设置、监测默认策略、数据源、大模型诊断（可选 OpenAI 兼容接口，密钥仅走环境变量）、言据知识库 MCP（HTTP / stdio / 内置演示）、审批有效期与飞书 Webhook 通知。
 
 ---
 
-## 与「言据（Yanju RAG）」的 MCP 联动
-
-支持通过环境变量 `YANJU_MCP_URL`（如 `http://127.0.0.1:8011/mcp`）或控制台左下角「言据 MCP」弹窗，在变更与规范专家排查阶段实时调用 [yanju-rag](https://github.com/gaozhe114514/yanju-rag) 的 MCP `search_kb` 工具，自动检索企业《线上故障分级 SLA》与《版本发布灰度回滚流程》作为处置依据；未配置或断连时自动降级至内置应急规范。
-
-## 快速启动
+## 快速启动与首次添加真实监测服务
 
 ```bash
 pip install -r requirements.txt
-py -3.11 -m uvicorn api.app:app --host 127.0.0.1 --port 8012 --reload
+E:\venvs\yanju311\Scripts\python.exe -m uvicorn api.app:app --host 127.0.0.1 --port 8012
 # 浏览器打开 http://127.0.0.1:8012/
-# 或直接演示跨服务级联 + 红蓝对抗纠偏：http://127.0.0.1:8012/?autorun=multi_service_cascade
 ```
 
-## 目录结构
+### 首次添加真实监测服务
+1. 打开「运行概览」或「服务监测」，点击 **添加服务**。
+2. 填入你自己确认可访问的健康检查地址（例如你部署的「言据」健康检查地址 `http://<你的服务地址>/health`），先点击 **测试连接** 确认返回 `HTTP 200`，再点击保存。
+3. 如需在本地测试 `127.0.0.1` 等私网地址，启动服务前显式设置环境变量 `OPS_MONITOR_ALLOW_PRIVATE=1`（默认禁止探测私网地址且不跟随重定向）。
+4. 密钥类配置一律通过环境变量注入、不落库不回显：
+   - 大模型规划器（仅演练可选）：`OPS_LLM_API_KEY`（未配置自动走确定性规则引擎）
+   - 言据 MCP 访问口令：`YANJU_MCP_TOKEN`
+   - 飞书群机器人通知：`OPS_FEISHU_WEBHOOK`
 
-```text
-sandbox/     高保真 4 微服务模拟集群状态机与 8 类故障演练剧本
-core/        RBAC 双层权限视图、SQLite WAL 审批/幂等/不可变审计存储
-agent/       多 Agent 故障作战室（war_room.py 角色隔离与红队规则 + graph.py LangGraph Send 并行扇出与 interrupt 审批）
-api/         FastAPI REST 接口
-web/         单文件零构建交互式作战室与演练控制台
-scripts/     自动化故障注入与可靠性基准评测（eval_ops.py）
-tests/       37 条全链路单元测试（含 test_multi_agent_war_room.py）
-docs/        架构设计与界面展示截图
+---
+
+## 一键验证（零外部依赖可复现）
+
+```powershell
+# 1. 全量单元测试（69 条：多 Agent / HITL 护栏 / 真实监测生命周期 / v2 API）
+& E:\venvs\yanju311\Scripts\python.exe -m unittest discover -s tests -t . -v
+
+# 2. 144 项故障注入与可靠性基准评测
+& E:\venvs\yanju311\Scripts\python.exe scripts/eval_ops.py
+
+# 3. Chrome 端到端浏览器验收（隔离数据库 + 本地受控 HTTP 靶标，覆盖 1440×900 与 390×844）
+& E:\venvs\yanju311\Scripts\python.exe scripts/verify_v2_e2e.py
 ```
 
-详见 [架构设计](docs/架构设计.md)。
+### 实测验证结果（2026-12-28）
+
+| 验收套件 | 结果 | 说明 |
+|---|---|---|
+| 单元测试 (`tests/`) | **69/69 通过** | 覆盖真实 HTTP 监测/恢复/去重/后台调度、多 Agent 并行与红蓝对抗、审批重启恢复、RBAC/ETag/幂等/参数闸门 |
+| 故障注入基准 (`scripts/eval_ops.py`) | **144/144 (100.0%)** | 根因 8/8、动作 8/8、RBAC 30/30、ETag 30/30、幂等 30/30、参数篡改 20/20、并发双击 10/10、言据 MCP 5/5、多 Agent 纠偏 3/3 |
+| 浏览器 E2E (`scripts/verify_v2_e2e.py`) | **54/54 通过，0 失败** | 覆盖桌面 1440×900 与手机 390×844，零横向溢出、零未处理控制台错误 |
+
+> 边界与限制：外部飞书真实群消息与外部线上 LLM API 依赖环境变量密钥，离线测试仅通过本地模拟接收端验证，未向外部发送真实消息；真实监测环境目前仅采集 HTTP 健康检查样本，尚未接入外部应用日志、链路追踪或发布系统。
+
+详见 [架构设计](docs/架构设计.md) 与 [项目进度](docs/PROJECT_PROGRESS.md)。
